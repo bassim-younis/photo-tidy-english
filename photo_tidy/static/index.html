@@ -219,6 +219,15 @@
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
+// UI text: L("한국어", "English") keeps both languages side by side. Fixed markup carries data-en / data-en-title instead.
+const LANG = "ko";
+const L = (ko, en) => LANG === "ko" ? ko : en;
+const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;  // English counts: "1 photo", "1,200 photos"
+document.documentElement.lang = LANG;
+if (LANG === "en") {
+  document.querySelectorAll("[data-en]").forEach(e => { e.textContent = e.dataset.en; });
+  document.querySelectorAll("[data-en-title]").forEach(e => { e.title = e.dataset.enTitle; });
+}
 const clock = s => (s >= 3600 ? Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") : Math.floor(s / 60)) + ":" + String(s % 60).padStart(2, "0");
 const fmt = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " KB";
 const day = iso => iso.slice(0, 10);
