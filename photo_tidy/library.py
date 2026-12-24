@@ -161,6 +161,11 @@ func finish(_ obj: [String: Any]) -> Never {
     exit(0)
 }
 func uuidOf(_ a: PHAsset) -> String { String(a.localIdentifier.split(separator: "/")[0]) }
+// Chosen at run time, so the source (and the signature macOS ties permissions to) is the same in every language
+func L(_ ko: String, _ en: String) -> String {
+    let lang = Locale.preferredLanguages.first ?? ""
+    return lang == "ko" || lang.hasPrefix("ko-") ? ko : en
+}
 // 진단 로그: ~/.photo_tidy/helper.log
 let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".photo_tidy/helper.log")
 let started = Date()
@@ -190,7 +195,7 @@ func delete(_ idsPath: String) {
         DispatchQueue.main.async {
             if ok { finish(["deleted": found]) }
             if (err as NSError?)?.code == 3072 { finish(["deleted": []]) }  // 사용자가 확인 창에서 취소
-            finish(["error": err?.localizedDescription ?? "삭제 실패"])
+            finish(["error": err?.localizedDescription ?? L("삭제 실패", "Could not delete")])
         }
     }
 }
@@ -269,7 +274,7 @@ func album(_ name: String, _ idsPath: String) {
     }) { ok, err in
         DispatchQueue.main.async {
             if ok { finish(["added": assets.count]) }
-            finish(["error": err?.localizedDescription ?? "앨범에 넣기 실패"])
+            finish(["error": err?.localizedDescription ?? L("앨범에 넣기 실패", "Could not add to the album")])
         }
     }
 }
@@ -285,7 +290,7 @@ func unalbum(_ name: String, _ idsPath: String) {
     PHPhotoLibrary.shared().performChanges({ PHAssetCollectionChangeRequest(for: album)?.removeAssets(assets) }) { ok, err in
         DispatchQueue.main.async {
             if ok { finish(["removed": assets.count]) }
-            finish(["error": err?.localizedDescription ?? "앨범에서 빼기 실패"])
+            finish(["error": err?.localizedDescription ?? L("앨범에서 빼기 실패", "Could not remove from the album")])
         }
     }
 }
@@ -304,7 +309,7 @@ func setdate(_ path: String) {
     }) { ok, err in
         DispatchQueue.main.async {
             if ok { finish(["updated": assets.count]) }
-            finish(["error": err?.localizedDescription ?? "날짜 바꾸기 실패"])
+            finish(["error": err?.localizedDescription ?? L("날짜 바꾸기 실패", "Could not change the dates")])
         }
     }
 }
@@ -313,14 +318,14 @@ func video(_ u: String, _ outPath: String, _ quality: Int, _ preset: String) {
         try? msg.write(toFile: outPath + ".err", atomically: true, encoding: .utf8)
         log("video fail \(u) \(msg)"); finish(["error": msg])
     }
-    guard let a = PHAsset.fetchAssets(withLocalIdentifiers: [u + "/L0/001"], options: nil).firstObject else { fail("영상을 찾을 수 없음") }
+    guard let a = PHAsset.fetchAssets(withLocalIdentifiers: [u + "/L0/001"], options: nil).firstObject else { fail(L("영상을 찾을 수 없음", "Video not found")) }
     let o = PHVideoRequestOptions()
     o.isNetworkAccessAllowed = true  // 원본은 대부분 iCloud에만 있음
     o.deliveryMode = [.automatic, .highQualityFormat, .mediumQualityFormat, .fastFormat][min(max(quality, 0), 3)]
     log("video start \(u) quality=\(quality) preset=\(preset) \(a.pixelWidth)x\(a.pixelHeight) \(Int(a.duration))s")
     PHImageManager.default().requestExportSession(forVideo: a, options: o, exportPreset: preset) { s, info in
         log("video session \(u) ready=\(s != nil)")  // 여기까지 = iCloud에서 받는 시간
-        guard let s = s else { DispatchQueue.main.async { fail("iCloud에서 받기 실패 \(String(describing: info))") }; return }
+        guard let s = s else { DispatchQueue.main.async { fail(L("iCloud에서 받기 실패", "Could not download from iCloud") + " \(String(describing: info))") }; return }
         let tmp = URL(fileURLWithPath: outPath + ".part.mp4"), out = URL(fileURLWithPath: outPath)
         try? FileManager.default.removeItem(at: tmp)
         s.shouldOptimizeForNetworkUse = true  // 앞부분만 받아도 재생 시작
@@ -341,7 +346,8 @@ if mode == "serve" {  // 하트비트: 권한 팝업을 기다리는 동안에�
 PHPhotoLibrary.requestAuthorization(for: .readWrite) { s in
     DispatchQueue.main.async {
         guard s == .authorized else {
-            finish(["error": "사진 접근 권한 없음 → 시스템 설정 › 개인정보 보호 및 보안 › 사진 › photo-tidy 허용"])
+            finish(["error": L("사진 접근 권한 없음 → 시스템 설정 › 개인정보 보호 및 보안 › 사진 › photo-tidy 허용",
+                               "No access to Photos → allow photo-tidy in System Settings › Privacy & Security › Photos")])
         }
         // 선택 인자는 개수부터 확인 — 없는 args[5]를 읽으면 즉시 크래시 (서버는 크기를 안 넘김)
         func opt(_ i: Int, _ d: Int) -> Int { args.count > i ? Int(args[i]) ?? d : d }
@@ -365,7 +371,7 @@ HELPER_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleExecutable</key><string>PhotoTidyHelper</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
-<key>NSPhotoLibraryUsageDescription</key><string>photo-tidy가 크게 보기 이미지를 불러오고 삭제 후보 사진을 삭제하려면 사진 접근 권한이 필요합니다.</string>
+<key>NSPhotoLibraryUsageDescription</key><string>photo-tidy가 크게 보기 이미지를 불러오고 삭제 후보 사진을 삭제하려면 사진 접근 권한이 필요합니다. / photo-tidy needs access to your photos to load high-res previews and delete the candidates you choose.</string>
 </dict></plist>
 """
 
