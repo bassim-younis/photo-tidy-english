@@ -85,8 +85,10 @@
   .tile .star { position:absolute; top:7px; left:7px; font-size:11px; font-weight:700; color:#2a2100; background:var(--star);
                 padding:2px 7px; border-radius:99px; box-shadow:0 2px 8px #0008; }
   .tile .star::after { content:" 추천"; }
+  html[lang=en] .tile .star::after { content:" Best"; }
   .tile.cand img { filter:brightness(.5); }
   .tile.cand::after { content:"🗑 후보"; position:absolute; top:7px; left:7px; font-size:11px; font-weight:600; background:#000c; padding:3px 8px; border-radius:99px; }
+  html[lang=en] .tile.cand::after { content:"🗑 Candidate"; }
   .tile .undo { position:absolute; right:7px; top:7px; z-index:2; font-size:15px; padding:5px 11px; background:#000c; border-radius:99px; border:1px solid #ffffff2a; }
 
   /* 영상: 장면 미리보기를 가로로 펼친 줄 */
@@ -193,19 +195,19 @@
 <header>
   <div class="brand"><i></i><span>photo-tidy</span></div>
   <nav>
-    <button data-tab="groups">비슷한 묶음</button>
-    <button data-tab="all">전체</button>
-    <button data-tab="videos">영상</button>
-    <button data-tab="size">용량</button>
-    <button data-tab="places">위치</button>
-    <button data-tab="trips">여행</button>
-    <button data-tab="cands">후보</button>
+    <button data-tab="groups" data-en="Similar groups">비슷한 묶음</button>
+    <button data-tab="all" data-en="All">전체</button>
+    <button data-tab="videos" data-en="Videos">영상</button>
+    <button data-tab="size" data-en="Size">용량</button>
+    <button data-tab="places" data-en="Places">위치</button>
+    <button data-tab="trips" data-en="Trips">여행</button>
+    <button data-tab="cands" data-en="Candidates">후보</button>
   </nav>
   <div class="tools">
     <span id="stats"></span>
     <button id="delbtn" class="danger" style="display:none"></button>
-    <button id="reloadbtn" class="icon" title="Photos 라이브러리 다시 읽기 (새로 찍은 사진·다른 기기에서 지운 사진 반영)">⟳</button>
-    <button id="stbtn" class="icon" title="추출 파라미터">⚙︎</button>
+    <button id="reloadbtn" class="icon" title="Photos 라이브러리 다시 읽기 (새로 찍은 사진·다른 기기에서 지운 사진 반영)" data-en-title="Reload the Photos library (picks up new photos and ones deleted on other devices)">⟳</button>
+    <button id="stbtn" class="icon" title="추출 파라미터" data-en-title="Grouping settings">⚙︎</button>
   </div>
 </header>
 <div id="err"></div>
@@ -213,7 +215,7 @@
 <main id="view"></main>
 <div id="undo"></div>
 <div id="pv"><img alt="" draggable="false"><video controls playsinline preload="auto"></video><div class="cap"></div>
-  <div class="pvbar"><button data-a="prev">◀</button><button data-a="keep">✓ / ✕</button><button data-a="next">▶</button><button data-a="play" style="display:none">▶ 재생</button><button data-a="cand" class="danger">🗑 후보로</button><button data-a="close">닫기</button></div>
+  <div class="pvbar"><button data-a="prev">◀</button><button data-a="keep">✓ / ✕</button><button data-a="next">▶</button><button data-a="play" style="display:none" data-en="▶ Play">▶ 재생</button><button data-a="cand" class="danger" data-en="🗑 Add to candidates">🗑 후보로</button><button data-a="close" data-en="Close">닫기</button></div>
 </div>
 <div id="st"></div>
 <script>
@@ -253,13 +255,14 @@ function tile(uuid, label = "", cls = "", star = false, title = "") {
 }
 const thumbs = uuids => uuids.length
   ? `<div class="grid">${uuids.slice(0, 300).map(u => tile(u)).join("")}</div>` +
-    (uuids.length > 300 ? `<p class="empty">… 외 ${uuids.length - 300}장</p>` : "")
-  : `<p class="empty">사진 없음</p>`;
+    (uuids.length > 300 ? `<p class="empty">${L(`… 외 ${uuids.length - 300}장`, `… and ${plural(uuids.length - 300, "more photo")}`)}</p>` : "")
+  : `<p class="empty">${L("사진 없음", "No photos")}</p>`;
 
 async function refreshStats() {
   const s = await api("summary");
-  $("#stats").textContent = `사진 ${s.count.toLocaleString()}장 · ${fmt(s.size)} · 영상 ${s.movies} · 남은 묶음 ${s.groups}` +
-    (s.deleted_bytes ? ` · 정리 ${fmt(s.deleted_bytes)}` : "");
+  $("#stats").textContent = L(`사진 ${s.count.toLocaleString()}장 · ${fmt(s.size)} · 영상 ${s.movies} · 남은 묶음 ${s.groups}`,
+    `${plural(s.count, "photo")} · ${fmt(s.size)} · ${plural(s.movies, "video")} · ${plural(s.groups, "group")} left`) +
+    (s.deleted_bytes ? L(` · 정리 ${fmt(s.deleted_bytes)}`, ` · ${fmt(s.deleted_bytes)} deleted`) : "");
 }
 
 // ── 삭제 후보 → 실제 삭제 ─────────────────────
@@ -268,26 +271,33 @@ async function refreshCandidates() {
   try {
     const c = await api("candidates");
     CAND = new Set(c.uuids);
-    $("nav [data-tab=cands]").textContent = c.count ? `후보 ${c.count.toLocaleString()}` : "후보";
+    $("nav [data-tab=cands]").textContent = L("후보", "Candidates") + (c.count ? ` ${c.count.toLocaleString()}` : "");
     const b = $("#delbtn");
     b.style.display = c.count ? "" : "none";
-    b.textContent = `🗑 삭제 후보 ${c.count}장 삭제 (${fmt(c.size)})`;
+    b.textContent = L(`🗑 삭제 후보 ${c.count}장 삭제 (${fmt(c.size)})`, `🗑 Delete ${plural(c.count, "candidate")} (${fmt(c.size)})`);
   } catch (e) { /* 앨범 조회 실패는 버튼만 숨김 */ $("#delbtn").style.display = "none"; }
 }
 $("#delbtn").onclick = async () => {
   const remote = !["localhost", "127.0.0.1"].includes(location.hostname);
-  if (!confirm("'photo-tidy 삭제 후보' 앨범의 사진을 삭제합니다.\n" +
+  if (!confirm(L("'photo-tidy 삭제 후보' 앨범의 사진을 삭제합니다.\n" +
     (remote ? "⚠️ 확인 창은 Mac 화면에 뜹니다 — Mac에서 승인해야 삭제됩니다.\n" : "다음에 뜨는 macOS 확인 창에서 한 번 더 승인해야 삭제됩니다.\n") +
     "삭제된 사진은 Photos '최근 삭제된 항목'에서 30일 동안 복구할 수 있습니다.\n" +
-    "※ iCloud 공간은 '최근 삭제된 항목'을 비워야 바로 생깁니다 (안 비우면 30일 뒤 자동).")) return;
-  const b = $("#delbtn"); b.disabled = true; b.textContent = "macOS 확인 창을 기다리는 중…";
+    "※ iCloud 공간은 '최근 삭제된 항목'을 비워야 바로 생깁니다 (안 비우면 30일 뒤 자동).",
+    "Delete ALL photos and videos in the 'photo-tidy 삭제 후보' album?\n" +
+    (remote ? "⚠️ macOS asks for confirmation on the Mac's screen. Nothing is deleted until you approve it there.\n" : "macOS will ask you to confirm once more. Nothing is deleted until you approve it.\n") +
+    "Deleted items stay in 'Recently Deleted' in Photos for 30 days, where you can recover them.\n" +
+    "Note: iCloud space is freed only when 'Recently Deleted' is emptied (automatic after 30 days)."))) return;
+  const b = $("#delbtn"); b.disabled = true; b.textContent = L("macOS 확인 창을 기다리는 중…", "Waiting for macOS confirmation…");
   try {
     const r = await post("delete", {});
-    showErr(""); showOk(r.deleted ? `${r.deleted}장 · ${fmt(r.bytes)} 삭제됨 — 공간을 바로 확보하려면 Photos › 최근 삭제된 항목 › 모두 삭제 (안 하면 30일 뒤 자동)` : "삭제된 사진 없음 (취소했거나 후보가 비어 있음)");
+    showErr(""); showOk(r.deleted
+      ? L(`${r.deleted}장 · ${fmt(r.bytes)} 삭제됨 — 공간을 바로 확보하려면 Photos › 최근 삭제된 항목 › 모두 삭제 (안 하면 30일 뒤 자동)`,
+          `Deleted ${plural(r.deleted, "item")} · ${fmt(r.bytes)}. To free the space now: Photos › Recently Deleted › Delete All (otherwise automatic after 30 days)`)
+      : L("삭제된 사진 없음 (취소했거나 후보가 비어 있음)", "Nothing was deleted (canceled, or there were no candidates)"));
     await Promise.all([refreshStats(), refreshCandidates()]);
     if (current !== "groups") openTab(current);
   } catch (e) {
-    showErr("삭제 실패: " + e.message);
+    showErr(L("삭제 실패: ", "Delete failed: ") + e.message);
   } finally { b.disabled = false; refreshCandidates(); }
 };
 
@@ -338,47 +348,50 @@ function pvVideo(u, start = false) {
         stopStoryboard(); VS = "";
         v.src = "/video/" + encodeURIComponent(u); box.classList.add("video"); v.play().catch(() => {});
       } else if (r.status === "working") {
-        VS = r.local ? " · 🎬 재생 준비 중…" : " · 🎬 iCloud에서 원본 받는 중… (4K는 몇 분 — 다른 사진 보다 와도 됨)";
+        VS = r.local ? L(" · 🎬 재생 준비 중…", " · 🎬 Preparing to play…")
+          : L(" · 🎬 iCloud에서 원본 받는 중… (4K는 몇 분 — 다른 사진 보다 와도 됨)", " · 🎬 Downloading the original from iCloud… (4K takes a few minutes; you can keep browsing)");
         setTimeout(() => check(false), 3000);
       } else if (r.status === "none") {
-        VS = r.frames ? ` · 🎬 장면 미리보기 ${r.frames}장 (▶ 재생 = iCloud 원본 받기, 몇 분)` : " · 🎬 ▶ 재생 = iCloud 원본 받기 (몇 분)";
-      } else VS = " · 🎬 실패: " + r.status.replace(/^failed: /, "");
-    } catch (e) { VS = " · 🎬 오류: " + e.message; }
+        VS = r.frames
+          ? L(` · 🎬 장면 미리보기 ${r.frames}장 (▶ 재생 = iCloud 원본 받기, 몇 분)`, ` · 🎬 ${plural(r.frames, "storyboard frame")} (▶ Play = download the iCloud original, a few minutes)`)
+          : L(" · 🎬 ▶ 재생 = iCloud 원본 받기 (몇 분)", " · 🎬 ▶ Play = download the iCloud original (a few minutes)");
+      } else VS = L(" · 🎬 실패: ", " · 🎬 Failed: ") + r.status.replace(/^failed: /, "");
+    } catch (e) { VS = L(" · 🎬 오류: ", " · 🎬 Error: ") + e.message; }
     pvCaption();
   };
   check(start);
 }
 function pvCaption() {
   const u = PV.list[PV.i];
-  const state = PV.keepSet ? (PV.keepSet.has(u) ? " · <b style='color:var(--keep)'>남김 ✓</b>" : " · <b style='color:var(--drop)'>삭제 후보 ✕</b>") : "";
+  const state = PV.keepSet ? (PV.keepSet.has(u) ? ` · <b style='color:var(--keep)'>${L("남김", "Keep")} ✓</b>` : ` · <b style='color:var(--drop)'>${L("삭제 후보", "Delete candidate")} ✕</b>`) : "";
   const gp = PV.keepSet && G.list[G.i] ? G.list[G.i].photos.find(p => p.uuid === u) : null;
   const score = gp ? ` · ${esc(scoreLabel(gp))}${gp.uuid === G.list[G.i].best ? " ★" : ""}` : "";
   $("#pv [data-a=keep]").style.display = PV.keepSet ? "" : "none";
   const cb = $("#pv [data-a=cand]");
   cb.style.display = PV.keepSet ? "none" : "";
-  cb.textContent = CAND.has(u) ? "↩ 후보에서 빼기" : "🗑 후보로";
+  cb.textContent = CAND.has(u) ? L("↩ 후보에서 빼기", "↩ Remove from candidates") : L("🗑 후보로", "🗑 Add to candidates");
   $("#pv .cap").innerHTML = `<b>${PV.i + 1}</b> / ${PV.list.length}${state}${score}${esc(VS)}` +
-    (!PV.keepSet && CAND.has(u) ? " · <b style='color:var(--drop)'>삭제 후보 ✕</b>" : "") +
-    ` <span class="key">&nbsp; <kbd>←</kbd><kbd>→</kbd> 이동` +
-    (PV.keepSet ? ` · <kbd>X</kbd> 남김/후보` : "") + ` · <kbd>Space</kbd>/<kbd>Esc</kbd> 닫기</span>`;
+    (!PV.keepSet && CAND.has(u) ? ` · <b style='color:var(--drop)'>${L("삭제 후보", "Delete candidate")} ✕</b>` : "") +
+    ` <span class="key">&nbsp; <kbd>←</kbd><kbd>→</kbd> ${L("이동", "Move")}` +
+    (PV.keepSet ? ` · <kbd>X</kbd> ${L("남김/후보", "Keep/candidate")}` : "") + ` · <kbd>Space</kbd>/<kbd>Esc</kbd> ${L("닫기", "Close")}</span>`;
 }
 async function removeCandidate(u) {  // 후보 취소 (앨범에서만 빠지고 사진은 그대로)
   try {
     await post("uncandidate", { uuids: [u] });
     CAND.delete(u);
     view.querySelectorAll(`.tile[data-uuid="${CSS.escape(u)}"]`).forEach(t => current === "cands" ? t.remove() : t.classList.remove("drop", "cand"));
-    view.querySelectorAll(`.vrow[data-uuid="${CSS.escape(u)}"]`).forEach(r => { r.classList.remove("cand"); r.querySelector(".vstate").textContent = "탭해서 선택"; });
-    pvCaption(); refreshCandidates(); showOk("후보에서 뺐어요 (사진은 그대로)");
-  } catch (e) { showErr("후보 빼기 실패: " + e.message); }
+    view.querySelectorAll(`.vrow[data-uuid="${CSS.escape(u)}"]`).forEach(r => { r.classList.remove("cand"); r.querySelector(".vstate").textContent = L("탭해서 선택", "Tap to select"); });
+    pvCaption(); refreshCandidates(); showOk(L("후보에서 뺐어요 (사진은 그대로)", "Removed from candidates (nothing was deleted)"));
+  } catch (e) { showErr(L("후보 빼기 실패: ", "Could not remove from candidates: ") + e.message); }
 }
 async function addCandidate(u) {  // 묶음 밖 사진·영상을 삭제 후보 앨범으로
   try {
     await post("candidate", { uuids: [u] });
     CAND.add(u);
     view.querySelectorAll(`.tile[data-uuid="${CSS.escape(u)}"]`).forEach(t => t.classList.add(current === "all" ? "cand" : "drop"));
-    view.querySelectorAll(`.vrow[data-uuid="${CSS.escape(u)}"]`).forEach(r => { r.classList.remove("sel"); r.classList.add("cand"); r.querySelector(".vstate").textContent = "🗑 후보"; V.sel.delete(u); updateVSel(); });
+    view.querySelectorAll(`.vrow[data-uuid="${CSS.escape(u)}"]`).forEach(r => { r.classList.remove("sel"); r.classList.add("cand"); r.querySelector(".vstate").textContent = L("🗑 후보", "🗑 Candidate"); V.sel.delete(u); updateVSel(); });
     pvCaption(); refreshCandidates();
-  } catch (e) { showErr("후보 추가 실패: " + e.message); }
+  } catch (e) { showErr(L("후보 추가 실패: ", "Could not add to candidates: ") + e.message); }
 }
 function pvOpen(list, i, keepSet = null, onMove = null) {
   if (!list.length) return;
