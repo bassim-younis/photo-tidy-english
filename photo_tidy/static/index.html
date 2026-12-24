@@ -172,12 +172,14 @@
   #st .sec { color:var(--faint); font-size:11.5px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; margin:16px 0 4px; }
   #st label { display:block; margin:10px 0; }
   #st .row { display:flex; justify-content:space-between; font-size:13px; }
+  #st .lang { align-items:center; margin-top:12px; }
   #st .row b { color:var(--accent); }
   #st input[type=range] { width:100%; accent-color:var(--accent); }
   #st .help { color:var(--faint); font-size:11.5px; }
   #st .res { margin-top:12px; padding:10px; background:var(--s1); border-radius:10px; text-align:center; }
 
   /* ── 기기별 ── */
+  @media (max-width: 1600px) { html[lang=en] #stats { display:none; } }  /* English tabs are wider: keep Candidates in view */
   @media (pointer: coarse) {  /* 태블릿·폰: 손가락으로 누르기 쉽게 */
     button { padding:11px 16px; font-size:15px; }
     nav button { padding:9px 14px; }
@@ -222,7 +224,10 @@
 const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
 // UI text: L("한국어", "English") keeps both languages side by side. Fixed markup carries data-en / data-en-title instead.
-const LANG = "ko";
+// The browser's language, until one is picked in ⚙️ (kept in this browser): Korean for Korean, English for everything else.
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },  // storage can be blocked
+                set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } } };
+const LANG = ["ko", "en"].find(l => l === store.get("lang")) || (/^ko(-|$)/i.test(navigator.language) ? "ko" : "en");
 const L = (ko, en) => LANG === "ko" ? ko : en;
 const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;  // English counts: "1 photo", "1,200 photos"
 document.documentElement.lang = LANG;
@@ -699,10 +704,12 @@ const KNOBS = [
   ["min_trip", L("여행 최소 장수", "Minimum photos per trip"), 1, 100, 1, L("장", ""), ""],
   ["home_days", L("집 판정 촬영 일수", "Photo days that make a home"), 5, 200, 5, L("일", " days"), L("서로 다른 날 이만큼 찍은 곳 = 집(여러 곳 가능)", "A place with photos on this many different days is a home (you can have several)")],
 ];
-let ST = null, stTimer = null;
+let ST = null, stTimer = null, stSave = null;
 function renderSettings() {
   const v = ST.values;
-  $("#st").innerHTML = `<h3>⚙️ ${L("추출 파라미터", "Grouping settings")}</h3>` + KNOBS.map(k => k.length === 1 ? `<div class="sec">${k[0]}</div>` :
+  $("#st").innerHTML = `<h3>⚙️ ${L("추출 파라미터", "Grouping settings")}</h3>
+    <div class="row lang"><span>${L("언어", "Language")}</span><span>${[["en", "English"], ["ko", "한국어"]].map(([l, name]) =>
+      `<button data-lang="${l}" class="${l === LANG ? "primary" : ""}">${name}</button>`).join(" ")}</span></div>` + KNOBS.map(k => k.length === 1 ? `<div class="sec">${k[0]}</div>` :
     `<label><div class="row"><span>${k[1]}</span><b id="v_${k[0]}">${v[k[0]]}${k[5]}</b></div>
       <input type="range" data-k="${k[0]}" min="${k[2]}" max="${k[3]}" step="${k[4]}" value="${v[k[0]]}">
       ${k[6] ? `<div class="help">${k[6]}</div>` : ""}</label>`).join("") +
@@ -713,10 +720,18 @@ function renderSettings() {
     $("#v_" + k).textContent = inp.value + knob[5];
     $("#st_res").textContent = L("다시 계산 중…", "Recalculating…");
     clearTimeout(stTimer);
-    stTimer = setTimeout(() => applySettings({ [k]: Number(inp.value) }), 250);
+    stSave = () => { clearTimeout(stTimer); stSave = null; return applySettings({ [k]: Number(inp.value) }); };
+    stTimer = setTimeout(stSave, 250);
   });
   $("#st_def").onclick = () => applySettings(ST.defaults, true);
   $("#st_close").onclick = closeSettings;
+  $("#st").querySelectorAll("[data-lang]").forEach(b => b.onclick = async () => {
+    if (b.dataset.lang === LANG) return;
+    if (!store.set("lang", b.dataset.lang))
+      return showErr(L("언어를 저장할 수 없음 — 이 브라우저에서 사이트 데이터 저장이 꺼져 있어요", "Couldn't save the language: this browser blocks site data"));
+    if (stSave) await stSave();  // a slider moved just now
+    location.hash = current; location.reload();  // same tab, every text redrawn
+  });
 }
 async function applySettings(body, rerender = false) {
   try {
