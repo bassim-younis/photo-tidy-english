@@ -8,6 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from photo_tidy.analyze import Photo
+from photo_tidy.lang import L, plural
 from photo_tidy.library import add_hashes
 from photo_tidy.server import App, make_handler
 
@@ -70,5 +71,6 @@ def fake_delete(uuids):
 app = App(photos, album.extend, tmp / "state.json", settings_file=tmp / "settings.json",
           list_album=lambda: list(album), delete=fake_delete,
           remove_from_album=lambda uuids: len([album.remove(u) for u in uuids if u in album]))
-print(f"묶음 {len(app.groups)}개, 여행 {len(app.trips)}개 → http://localhost:8799")
+print(L(f"묶음 {len(app.groups)}개, 여행 {len(app.trips)}개",
+        f"{plural(len(app.groups), 'group')}, {plural(len(app.trips), 'trip')}") + " → http://localhost:8799")
 ThreadingHTTPServer(("127.0.0.1", 8799), make_handler(app)).serve_forever()

@@ -7,6 +7,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
+from photo_tidy import lang
 from photo_tidy.analyze import Photo
 from photo_tidy.server import App, make_handler
 
@@ -497,3 +498,11 @@ def test_already_running_detects_wildcard_listener():
     assert already_running(port)
     s.close()
     assert not already_running(port)
+
+
+@pytest.mark.parametrize("language, unknown, bad", [("ko", "모르는 사진", "잘못된 요청"), ("en", "Unknown photo", "Bad request")])
+def test_errors_follow_language(language, unknown, bad, env, monkeypatch):
+    monkeypatch.setattr(lang, "current", lambda: language)
+    base, *_ = env
+    assert post(base + "/api/candidate", {"uuids": ["nope"]}) == (400, {"error": unknown})
+    assert post(base + "/api/candidate", {}) == (400, {"error": bad})

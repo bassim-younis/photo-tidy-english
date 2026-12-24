@@ -15,6 +15,7 @@ import imagehash
 from PIL import Image
 
 from .analyze import Photo, face_score
+from .lang import L, plural
 
 CACHE_DIR = Path.home() / ".photo_tidy"
 ALBUM = "photo-tidy 삭제 후보"
@@ -79,7 +80,8 @@ def add_hashes(photos: list[Photo], cache_file: Path = CACHE_DIR / "hashes.json"
     hashable = [p for p in photos if not p.is_movie and not p.is_screenshot]
     todo = [p for p in hashable if p.thumb and p.uuid not in cache]
     if todo:
-        print(f"해시 계산 {len(todo)}장 (최초 1회, 중단해도 이어서 계산)…", flush=True)
+        print(L(f"해시 계산 {len(todo)}장 (최초 1회, 중단해도 이어서 계산)…",
+                f"Hashing {plural(len(todo), 'photo')} (first time only, resumes if interrupted)…"), flush=True)
     with ThreadPoolExecutor() as ex:
         for i, (p, h) in enumerate(zip(todo, ex.map(_phash, [p.thumb for p in todo])), 1):
             if h:
@@ -412,7 +414,7 @@ def _run_helper(mode: str, uuids: list[str], *args: str) -> dict:
         out_file.unlink(missing_ok=True)
         ids_file.unlink(missing_ok=True)
     if not lines:
-        raise RuntimeError("사진 헬퍼 응답 없음")
+        raise RuntimeError(L("사진 헬퍼 응답 없음", "No response from the photo helper"))
     res = json.loads(lines[-1])
     if "error" in res:
         raise RuntimeError(res["error"])
