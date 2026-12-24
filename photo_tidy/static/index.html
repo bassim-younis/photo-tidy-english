@@ -267,10 +267,15 @@ async function refreshStats() {
 
 // ── 삭제 후보 → 실제 삭제 ─────────────────────
 let CAND = new Set();  // 삭제 후보 앨범에 들어 있는 사진
+let ALBUMS = "";  // the names of those albums, for the delete warning
+function setCandidates(c) {
+  CAND = new Set(c.uuids);
+  ALBUMS = (c.albums || [L("photo-tidy 삭제 후보", "delete candidates")]).map(a => `'${a}'`).join(" + ");  // no names from an older server still running
+}
 async function refreshCandidates() {
   try {
     const c = await api("candidates");
-    CAND = new Set(c.uuids);
+    setCandidates(c);
     $("nav [data-tab=cands]").textContent = L("후보", "Candidates") + (c.count ? ` ${c.count.toLocaleString()}` : "");
     const b = $("#delbtn");
     b.style.display = c.count ? "" : "none";
@@ -278,12 +283,17 @@ async function refreshCandidates() {
   } catch (e) { /* 앨범 조회 실패는 버튼만 숨김 */ $("#delbtn").style.display = "none"; }
 }
 $("#delbtn").onclick = async () => {
+  $("#delbtn").disabled = true;
+  try { setCandidates(await api("candidates")); }  // the warning must name what is in the albums now
+  catch (e) { return showErr(L("삭제 실패: ", "Delete failed: ") + e.message); }
+  finally { $("#delbtn").disabled = false; }
+  if (!CAND.size) return showOk(L("삭제 후보가 없습니다", "No delete candidates"));
   const remote = !["localhost", "127.0.0.1"].includes(location.hostname);
-  if (!confirm(L("'photo-tidy 삭제 후보' 앨범의 사진을 삭제합니다.\n" +
+  if (!confirm(L(`${ALBUMS} 앨범의 사진을 삭제합니다.\n` +
     (remote ? "⚠️ 확인 창은 Mac 화면에 뜹니다 — Mac에서 승인해야 삭제됩니다.\n" : "다음에 뜨는 macOS 확인 창에서 한 번 더 승인해야 삭제됩니다.\n") +
     "삭제된 사진은 Photos '최근 삭제된 항목'에서 30일 동안 복구할 수 있습니다.\n" +
     "※ iCloud 공간은 '최근 삭제된 항목'을 비워야 바로 생깁니다 (안 비우면 30일 뒤 자동).",
-    "Delete ALL photos and videos in the 'photo-tidy 삭제 후보' album?\n" +
+    `Delete ALL photos and videos in the ${ALBUMS} album?\n` +
     (remote ? "⚠️ macOS asks for confirmation on the Mac's screen. Nothing is deleted until you approve it there.\n" : "macOS will ask you to confirm once more. Nothing is deleted until you approve it.\n") +
     "Deleted items stay in 'Recently Deleted' in Photos for 30 days, where you can recover them.\n" +
     "Note: iCloud space is freed only when 'Recently Deleted' is emptied (automatic after 30 days)."))) return;
@@ -896,7 +906,7 @@ async function videoAction(a) {
 // ── 삭제 후보 ────────────────────────────────
 async function showCands() {
   const c = await api("candidates");
-  CAND = new Set(c.uuids);
+  setCandidates(c);
   if (!c.count) { view.innerHTML = `<p class="empty">${L("삭제 후보가 없습니다", "No delete candidates")}</p>`; return; }
   view.innerHTML = `
     <div class="bar"><span class="info">${L(`삭제 후보 ${c.count}장`, plural(c.count, "delete candidate"))} · ${fmt(c.size)} — ${L("지우기 전에 한 번 더 확인", "check once more before deleting")}</span>

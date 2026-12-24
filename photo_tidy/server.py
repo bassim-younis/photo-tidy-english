@@ -73,7 +73,7 @@ def locked(fn):
 
 class App:
     def __init__(self, photos, add_to_album, state_file: Path, *, settings_file: Path | None = None,
-                 list_album=lambda: [], delete=None, prefetch=lambda uuids: None, forget=lambda uuids: None,
+                 list_albums=lambda: {}, delete=None, prefetch=lambda uuids: None, forget=lambda uuids: None,
                  preview_dir: Path | None = None, videos=None, reload=None, remove_from_album=None,
                  stats_file: Path | None = None):
         self.lock = threading.RLock()
@@ -85,7 +85,7 @@ class App:
         self.videos, self.reload_fn = videos, reload
         self.prefetch, self.forget, self.preview_dir = prefetch, forget, preview_dir
         self.add_to_album = add_to_album
-        self.list_album, self.delete = list_album, delete
+        self.list_albums, self.delete = list_albums, delete
         self.state_file, self.settings_file = state_file, settings_file
         # 검토 끝난 사진 uuid. 묶음 id가 아닌 사진 단위로 저장 → 후보 삭제 후 묶음이 줄어도 다시 안 뜸
         self.reviewed = set(library.read_json(state_file, []))
@@ -210,11 +210,16 @@ class App:
             self.recompute()
         return {"count": len(photos)}
 
+    def candidates(self) -> tuple[list[str], list[str]]:
+        """(names of the albums holding candidates, their photos)."""
+        albums = {name: uuids for name, uuids in self.list_albums().items() if uuids}
+        return list(albums), list(dict.fromkeys(u for uuids in albums.values() for u in uuids))
+
     @locked
     def delete_candidates(self) -> dict:
         if self.delete is None:
             raise RuntimeError(L("삭제 기능 없음", "Deleting is not available"))
-        gone = set(self.delete(self.list_album()))  # macOS 확인 창 → 최근 삭제된 항목
+        gone = set(self.delete(self.candidates()[1]))  # macOS 확인 창 → 최근 삭제된 항목
         freed = sum(self.by_uuid[u].size for u in gone if u in self.by_uuid)
         self.photos = [p for p in self.photos if p.uuid not in gone]
         self.recompute()
@@ -280,8 +285,9 @@ class App:
                 out["uuids"] = [p.uuid for p in ps]
             return out
         if name == "candidates":
-            uuids = self.list_album()
-            return {"count": len(uuids), "size": sum(self.by_uuid[u].size for u in uuids if u in self.by_uuid),
+            albums, uuids = self.candidates()
+            return {"albums": albums, "count": len(uuids),
+                    "size": sum(self.by_uuid[u].size for u in uuids if u in self.by_uuid),
                     "uuids": uuids, "items": [brief(self.by_uuid[u]) for u in uuids if u in self.by_uuid]}
         raise KeyError(name)
 
@@ -591,7 +597,7 @@ def main(argv=None):
     previews = library.PreviewQueue()  # 상주 헬퍼 1개가 앞으로 볼 사진의 고화질을 미리 받음
     app = App(photos, library.add_to_album, library.CACHE_DIR / "state.json",
               settings_file=library.CACHE_DIR / "settings.json",
-              list_album=library.album_uuids, delete=library.delete_photos,
+              list_albums=library.candidate_albums, delete=library.delete_photos,
               prefetch=previews.push, forget=previews.forget, preview_dir=library.PREVIEW_DIR,
               videos=library.VideoJobs(), reload=reload_library, remove_from_album=library.remove_from_album,
               stats_file=library.CACHE_DIR / "stats.json")

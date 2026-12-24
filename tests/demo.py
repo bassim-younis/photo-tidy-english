@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 
 from photo_tidy.analyze import Photo
 from photo_tidy.lang import L, plural
-from photo_tidy.library import add_hashes
+from photo_tidy.library import ALBUM, ALBUM_EN, add_hashes
 from photo_tidy.server import App, make_handler
 
 tmp = Path(tempfile.mkdtemp())
@@ -69,7 +69,7 @@ def fake_delete(uuids):
 
 
 app = App(photos, album.extend, tmp / "state.json", settings_file=tmp / "settings.json",
-          list_album=lambda: list(album), delete=fake_delete,
+          list_albums=lambda: {L(ALBUM, ALBUM_EN): list(album)}, delete=fake_delete,
           remove_from_album=lambda uuids: len([album.remove(u) for u in uuids if u in album]))
 print(L(f"묶음 {len(app.groups)}개, 여행 {len(app.trips)}개",
         f"{plural(len(app.groups), 'group')}, {plural(len(app.trips), 'trip')}") + " → http://localhost:8799")
