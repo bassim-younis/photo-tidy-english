@@ -636,12 +636,12 @@ async function showSize(kind = "all") {
   const [s, items] = await Promise.all([api("summary"), api("size?kind=" + kind)]);
   const years = Object.entries(s.by_year);
   const max = Math.max(1, ...years.map(([, v]) => v));
-  const kinds = [["all", "전체"], ["photo", "사진"], ["movie", "영상"]];
+  const kinds = [["all", L("전체", "All")], ["photo", L("사진", "Photos")], ["movie", L("영상", "Videos")]];
   view.innerHTML = `
-    <div class="bar"><span class="info">연도별 용량</span></div>
+    <div class="bar"><span class="info">${L("연도별 용량", "Size by year")}</span></div>
     <div class="years">${years.map(([y, v]) => `<div style="height:${(v / max) * 100}%" title="${y}: ${fmt(v)}"><span>${y}</span></div>`).join("")}</div>
     <div class="bar" style="margin-top:28px">
-      <span class="info">큰 파일 상위 ${items.length}개 · ${fmt(items.reduce((a, p) => a + p.size, 0))} · 사진에 마우스 올리고 <kbd>Space</kbd> 크게 보기</span>
+      <span class="info">${L(`큰 파일 상위 ${items.length}개`, plural(items.length, "largest file"))} · ${fmt(items.reduce((a, p) => a + p.size, 0))} · ${L("사진에 마우스 올리고 <kbd>Space</kbd> 크게 보기", "hover over a photo and press <kbd>Space</kbd> to preview")}</span>
       ${kinds.map(([k, l]) => `<button data-k="${k}" class="${k === kind ? "on" : ""}">${l}</button>`).join("")}
     </div>
     <div class="grid">${items.map(p => tile(p.uuid, `${fmt(p.size)} · ${day(p.date)}${p.movie ? " · 🎬" : ""}`)).join("")}</div>`;
@@ -652,8 +652,8 @@ async function showSize(kind = "all") {
 async function showPlaces() {
   const places = await api("places");
   view.innerHTML = `<div class="rows">${places.map((p, i) =>
-    `<div class="row" data-i="${i}"><span class="grow">${esc(p.country)}${p.city ? " › " + esc(p.city) : ""}</span>` +
-    `<span class="dim">${p.count.toLocaleString()}장</span><span class="dim">${fmt(p.size)}</span></div>`).join("")}</div>
+    `<div class="row" data-i="${i}"><span class="grow">${esc(p.country || L("위치 정보 없음", "No location"))}${p.city ? " › " + esc(p.city) : ""}</span>` +
+    `<span class="dim">${L(`${p.count.toLocaleString()}장`, plural(p.count, "photo"))}</span><span class="dim">${fmt(p.size)}</span></div>`).join("")}</div>
     <div id="sub" style="margin-top:16px"></div>`;
   view.querySelectorAll(".row").forEach(r => r.onclick = () => {
     view.querySelectorAll(".row.on").forEach(x => x.classList.remove("on"));
@@ -666,9 +666,9 @@ async function showPlaces() {
 // ── 여행 ───────────────────────────────────
 async function showTrips() {
   const trips = await api("trips");
-  if (!trips.length) { view.innerHTML = `<p class="empty">감지된 여행이 없습니다 (⚙️에서 기준 조절)</p>`; return; }
+  if (!trips.length) { view.innerHTML = `<p class="empty">${L("감지된 여행이 없습니다 (⚙️에서 기준 조절)", "No trips found (adjust what counts as a trip in ⚙️)")}</p>`; return; }
   view.innerHTML = `<div class="cards">${trips.map((t, i) =>
-    `<div class="card" data-i="${i}"><b>${esc(t.name)}</b><span>${day(t.start)} ~ ${day(t.end)} · ${t.count}장 · ${fmt(t.size)}</span></div>`).join("")}</div>
+    `<div class="card" data-i="${i}"><b>${esc(t.name || L("여행", "Trip"))}</b><span>${day(t.start)} ${L("~", "–")} ${day(t.end)} · ${L(`${t.count}장`, plural(t.count, "photo"))} · ${fmt(t.size)}</span></div>`).join("")}</div>
     <div id="sub"></div>`;
   view.querySelectorAll(".card").forEach(c => c.onclick = () => {
     view.querySelectorAll(".card.on").forEach(x => x.classList.remove("on"));
@@ -679,29 +679,29 @@ async function showTrips() {
 
 // ── ⚙️ 추출 파라미터 ─────────────────────────
 const KNOBS = [
-  ["묶음 (비슷한 사진)"],
-  ["hash_max", "유사도 허용치", 0, 40, 1, "", "↑ 느슨(포즈 많이 달라도 묶음) · ↓ 엄격(거의 똑같은 것만)"],
-  ["gap_min", "연속 촬영 간격", 0.5, 60, 0.5, "분", "이 시간 안에 이어 찍어야 같은 묶음"],
-  ["near_m", "같은 장소 거리", 10, 2000, 10, "m", "GPS가 이보다 멀면 다른 묶음"],
-  ["min_group", "묶음 최소 장수", 2, 20, 1, "장", ""],
-  ["여행"],
-  ["trip_km", "집에서 거리", 10, 500, 10, "km", "모든 집에서 이만큼 떨어져야 여행"],
-  ["min_trip", "여행 최소 장수", 1, 100, 1, "장", ""],
-  ["home_days", "집 판정 촬영 일수", 5, 200, 5, "일", "서로 다른 날 이만큼 찍은 곳 = 집(여러 곳 가능)"],
+  [L("묶음 (비슷한 사진)", "Groups (similar photos)")],
+  ["hash_max", L("유사도 허용치", "Similarity tolerance"), 0, 40, 1, "", L("↑ 느슨(포즈 많이 달라도 묶음) · ↓ 엄격(거의 똑같은 것만)", "↑ Looser (groups even quite different poses) · ↓ Stricter (only near-identical photos)")],
+  ["gap_min", L("연속 촬영 간격", "Time between shots"), 0.5, 60, 0.5, L("분", " min"), L("이 시간 안에 이어 찍어야 같은 묶음", "Each shot must follow the last within this time to join its group")],
+  ["near_m", L("같은 장소 거리", "Same-place distance"), 10, 2000, 10, L("m", " m"), L("GPS가 이보다 멀면 다른 묶음", "Photos farther apart than this (by GPS) go in different groups")],
+  ["min_group", L("묶음 최소 장수", "Minimum photos per group"), 2, 20, 1, L("장", ""), ""],
+  [L("여행", "Trips")],
+  ["trip_km", L("집에서 거리", "Distance from home"), 10, 500, 10, L("km", " km"), L("모든 집에서 이만큼 떨어져야 여행", "A trip must be at least this far from every home")],
+  ["min_trip", L("여행 최소 장수", "Minimum photos per trip"), 1, 100, 1, L("장", ""), ""],
+  ["home_days", L("집 판정 촬영 일수", "Photo days that make a home"), 5, 200, 5, L("일", " days"), L("서로 다른 날 이만큼 찍은 곳 = 집(여러 곳 가능)", "A place with photos on this many different days is a home (you can have several)")],
 ];
 let ST = null, stTimer = null;
 function renderSettings() {
   const v = ST.values;
-  $("#st").innerHTML = `<h3>⚙️ 추출 파라미터</h3>` + KNOBS.map(k => k.length === 1 ? `<div class="sec">${k[0]}</div>` :
+  $("#st").innerHTML = `<h3>⚙️ ${L("추출 파라미터", "Grouping settings")}</h3>` + KNOBS.map(k => k.length === 1 ? `<div class="sec">${k[0]}</div>` :
     `<label><div class="row"><span>${k[1]}</span><b id="v_${k[0]}">${v[k[0]]}${k[5]}</b></div>
       <input type="range" data-k="${k[0]}" min="${k[2]}" max="${k[3]}" step="${k[4]}" value="${v[k[0]]}">
       ${k[6] ? `<div class="help">${k[6]}</div>` : ""}</label>`).join("") +
-    `<div class="res" id="st_res">묶음 <b>${ST.groups}</b>개 · 여행 <b>${ST.trips}</b>개</div>
-     <div class="bar" style="margin:10px 0 0"><span class="info"></span><button id="st_def">기본값으로</button><button id="st_close" class="primary">닫기</button></div>`;
+    `<div class="res" id="st_res">${L(`묶음 <b>${ST.groups}</b>개 · 여행 <b>${ST.trips}</b>개`, `Groups: <b>${ST.groups}</b> · Trips: <b>${ST.trips}</b>`)}</div>
+     <div class="bar" style="margin:10px 0 0"><span class="info"></span><button id="st_def">${L("기본값으로", "Reset to defaults")}</button><button id="st_close" class="primary">${L("닫기", "Close")}</button></div>`;
   $("#st").querySelectorAll("input[type=range]").forEach(inp => inp.oninput = () => {
     const k = inp.dataset.k, knob = KNOBS.find(x => x[0] === k);
     $("#v_" + k).textContent = inp.value + knob[5];
-    $("#st_res").textContent = "다시 계산 중…";
+    $("#st_res").textContent = L("다시 계산 중…", "Recalculating…");
     clearTimeout(stTimer);
     stTimer = setTimeout(() => applySettings({ [k]: Number(inp.value) }), 250);
   });
@@ -712,9 +712,9 @@ async function applySettings(body, rerender = false) {
   try {
     ST = await post("settings", body);
     if (rerender) renderSettings();
-    else $("#st_res").innerHTML = `묶음 <b>${ST.groups}</b>개 · 여행 <b>${ST.trips}</b>개`;
+    else $("#st_res").innerHTML = L(`묶음 <b>${ST.groups}</b>개 · 여행 <b>${ST.trips}</b>개`, `Groups: <b>${ST.groups}</b> · Trips: <b>${ST.trips}</b>`);
     refreshStats();
-  } catch (e) { showErr("설정 실패: " + e.message); }
+  } catch (e) { showErr(L("설정 실패: ", "Couldn't change settings: ") + e.message); }
 }
 async function openSettings() { ST = await api("settings"); renderSettings(); $("#st").classList.add("open"); }
 function closeSettings() { $("#st").classList.remove("open"); openTab(current); }  // 바뀐 기준으로 현재 탭 새로 그림
