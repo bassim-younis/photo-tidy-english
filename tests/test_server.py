@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import threading
 import urllib.error
 import urllib.request
@@ -507,3 +508,21 @@ def test_errors_follow_language(language, unknown, bad, env, monkeypatch):
     base, *_ = env
     assert post(base + "/api/candidate", {"uuids": ["nope"]}) == (400, {"error": unknown})
     assert post(base + "/api/candidate", {}) == (400, {"error": bad})
+
+
+@pytest.mark.parametrize("error, hint", [
+    (sqlite3.OperationalError("no such table: Z_34ASSETS"), "osxphotos"),
+    (FileNotFoundError("Could not get path to photo library database"), "Full Disk Access"),
+    (PermissionError("Operation not permitted"), "Full Disk Access"),
+])
+def test_load_error_hint_matches_the_cause(error, hint, monkeypatch):
+    from photo_tidy import library, server
+
+    def fail(path):
+        raise error
+
+    monkeypatch.setattr(lang, "current", lambda: "en")
+    monkeypatch.setattr(library, "load", fail)
+    with pytest.raises(SystemExit) as e:
+        server._load_or_exit(None)
+    assert hint in str(e.value) and str(error) in str(e.value)
