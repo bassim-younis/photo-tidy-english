@@ -27,7 +27,8 @@ mimetypes.add_type("image/heic", ".heic")
 def brief(p: analyze.Photo) -> dict:
     return {"uuid": p.uuid, "date": p.date.isoformat(), "size": p.size, "movie": p.is_movie,
             "favorite": p.favorite, "score": round(p.score, 3), "city": p.city,
-            "face": None if p.face is None else round(p.face, 3), "eyes_closed": p.eyes_closed, "smile": p.smile}
+            "face": None if p.face is None else round(p.face, 3), "eyes_closed": p.eyes_closed, "smile": p.smile,
+            "pixels": p.pixels}
 
 
 # ⚙️ 패널 값 검증: (최소, 최대, 타입)
@@ -75,12 +76,13 @@ class App:
     def __init__(self, photos, add_to_album, state_file: Path, *, settings_file: Path | None = None,
                  list_albums=lambda: {}, delete=None, prefetch=lambda uuids: None, forget=lambda uuids: None,
                  preview_dir: Path | None = None, videos=None, reload=None, remove_from_album=None,
-                 stats_file: Path | None = None):
+                 stats_file: Path | None = None, same_picture=lambda a, b: True):
         self.lock = threading.RLock()
-        self.remove_from_album = remove_from_album
+        self.remove_from_album, self.same_picture = remove_from_album, same_picture
         self.stats_file = stats_file  # 지금까지 이 앱으로 지운 장수·용량 (공간 확보 안내용)
         self.stats = library.read_json(stats_file, {}) if stats_file else {}
-        self.last_marks: dict[str, list[str]] = {}  # 묶음 id → 후보로 보낸 사진 (이번 실행 동안 되돌리기용)
+        self.last_marks: dict[tuple[str, str], list[str]] = {}  # 묶음 id → 후보로 보낸 사진 (이번 실행 동안 되돌리기용)
+        self.adding: set[str] = set()  # on their way to the album
         self.photos = photos
         self.videos, self.reload_fn = videos, reload
         self.prefetch, self.forget, self.preview_dir = prefetch, forget, preview_dir
@@ -89,6 +91,9 @@ class App:
         self.state_file, self.settings_file = state_file, settings_file
         # 검토 끝난 사진 uuid. 묶음 id가 아닌 사진 단위로 저장 → 후보 삭제 후 묶음이 줄어도 다시 안 뜸
         self.reviewed = set(library.read_json(state_file, []))
+        # Apart from self.reviewed: two copies kept in different similar groups were never compared with each other
+        self.dups_file = state_file.with_name("dups.json")
+        self.dups_reviewed = set(library.read_json(self.dups_file, []))
         try:
             self.params = parse_params(library.read_json(settings_file, {}) if settings_file else {}, analyze.DEFAULT)
         except ValueError:  # 손상·옛 형식 → 기본값
@@ -99,6 +104,18 @@ class App:
         self.by_uuid = {p.uuid: p for p in self.photos}
         self.groups = {g[0].uuid: g for g in analyze.similar_groups(self.photos, self.params)}
         self.trips = analyze.trips(self.photos, self.params)
+        self._dups = None
+
+    @property
+    @locked
+    def dups(self) -> dict:
+        """Found when first asked for: looking at the thumbnails can take seconds in a big library."""
+        if self._dups is None:
+            group_of = {p.uuid: gid for gid, g in self.groups.items() for p in g}
+            # copies that all sit in one similar group are already compared there
+            self._dups = {d[0].uuid: d for d in analyze.duplicates(self.photos, self.same_picture)
+                          if len({group_of.get(p.uuid, p.uuid) for p in d}) > 1}
+        return self._dups
 
     @locked
     def set_params(self, body) -> dict:
@@ -141,17 +158,29 @@ class App:
         self._evict(stale)
         return len(stale)
 
+    def _sets(self, kind: str) -> tuple[dict, set, Path]:
+        """(the sets, the photos reviewed in them, where that is saved) for "groups" (similar) or "dups" (duplicates)."""
+        if kind == "dups":
+            return self.dups, self.dups_reviewed, self.dups_file
+        return self.groups, self.reviewed, self.state_file
+
+    def _save_reviewed(self, kind: str, reviewed: set) -> None:
+        library.write_json(self._sets(kind)[2], sorted(reviewed))
+        if kind == "dups":  # 디스크 저장 성공 후에만 메모리 반영
+            self.dups_reviewed = reviewed
+        else:
+            self.reviewed = reviewed
+
     @locked
-    def unmark(self, group_id: str) -> dict:
+    def unmark(self, group_id: str, kind: str = "groups") -> dict:
         """확정 되돌리기: 그 묶음에서 후보로 보낸 사진을 앨범에서 빼고, 묶음을 다시 정리 대상으로."""
-        if group_id not in self.last_marks or group_id not in self.groups:
+        groups, reviewed, _ = self._sets(kind)
+        if (kind, group_id) not in self.last_marks or group_id not in groups:
             raise ValueError(L("되돌릴 수 있는 확정이 없음", "Nothing to undo for this group"))
-        reject = self.last_marks[group_id]
+        reject = self.last_marks[kind, group_id]
         removed = self.remove_candidates(reject)["removed"] if reject else 0
-        reviewed = self.reviewed - {p.uuid for p in self.groups[group_id]}
-        library.write_json(self.state_file, sorted(reviewed))
-        self.reviewed = reviewed
-        del self.last_marks[group_id]
+        self._save_reviewed(kind, reviewed - {p.uuid for p in groups[group_id]})
+        del self.last_marks[kind, group_id]
         return {"ok": True, "removed": removed}
 
     def remove_candidates(self, uuids: list[str]) -> dict:  # 앱 상태를 안 바꿈 → 잠금 없이 (확정을 막지 않게)
@@ -163,15 +192,21 @@ class App:
         except Exception as e:
             raise RuntimeError(L(f"앨범에서 빼기 실패: {e}", f"Could not remove from the album: {e}")) from e
 
-    def add_candidates(self, uuids: list[str]) -> dict:  # 앱 상태를 안 바꿈 → 잠금 없이 (대량 추가 중에도 확정 가능)
-        """묶음 밖(용량·위치·여행 탭)에서 사진·영상을 삭제 후보 앨범에 바로 넣기."""
-        if not uuids or not all(u in self.by_uuid for u in uuids):
-            raise ValueError(L("모르는 사진", "Unknown photo"))
+    def _to_album(self, uuids: list[str]) -> None:
+        self.adding |= set(uuids)
         try:
             for i in range(0, len(uuids), 500):  # osascript 인자·시간 한계 → 나눠서
                 self.add_to_album(uuids[i:i + 500])
         except Exception as e:
             raise RuntimeError(L(f"앨범 추가 실패: {e}", f"Could not add to the album: {e}")) from e
+        finally:
+            self.adding -= set(uuids)
+
+    def add_candidates(self, uuids: list[str]) -> dict:  # 앱 상태를 안 바꿈 → 잠금 없이 (대량 추가 중에도 확정 가능)
+        """묶음 밖(용량·위치·여행 탭)에서 사진·영상을 삭제 후보 앨범에 바로 넣기."""
+        if not uuids or not all(u in self.by_uuid for u in uuids):
+            raise ValueError(L("모르는 사진", "Unknown photo"))
+        self._to_album(uuids)
         return {"ok": True, "added": len(uuids)}
 
     def video(self, uuid: str, start: bool = False) -> dict:
@@ -258,6 +293,22 @@ class App:
                             "people": people,
                             "photos": [brief(p) | {"rank": round(analyze.rank(p, people), 3)} for p in g]})
             return out
+        if name == "dups":
+            # Without the photos already in the candidates: keeping one of those and rejecting its copy would lose both
+            try:
+                gone = set(self.adding)  # first: once added, they are in the album
+                gone |= set(self.candidates()[1])
+            except Exception as e:
+                raise RuntimeError(L(f"후보 앨범을 읽을 수 없음: {e}", f"Could not read the candidates album: {e}")) from e
+            out = []
+            for gid, d in self.dups.items():
+                left = [p for p in d if p.uuid not in gone]
+                if len(left) < 2 or all(p.uuid in self.dups_reviewed for p in left):
+                    continue
+                b = analyze.original(left)
+                out.append({"id": gid, "best": b.uuid, "size_saving": sum(p.size for p in left if p is not b),
+                            "photos": [brief(p) for p in left]})
+            return sorted(out, key=lambda d: -d["size_saving"])
         if name == "settings":
             return {"values": asdict(self.params), "defaults": asdict(analyze.DEFAULT),
                     "groups": len(self.pending()), "trips": len(self.trips)}
@@ -292,23 +343,19 @@ class App:
         raise KeyError(name)
 
     @locked
-    def mark(self, group_id: str, reject: list[str]) -> dict:
-        group = self.groups.get(group_id)
+    def mark(self, group_id: str, reject: list[str], kind: str = "groups") -> dict:
+        groups, reviewed, _ = self._sets(kind)
+        group = groups.get(group_id)
         if group is None or not set(reject) <= {p.uuid for p in group}:
             raise ValueError(L("묶음에 없는 사진", "Photo is not in this group"))
         if reject:
-            try:
-                self.add_to_album(reject)  # 실패 시 완료 처리 안 함
-            except Exception as e:
-                raise RuntimeError(L(f"앨범 추가 실패: {e}", f"Could not add to the album: {e}")) from e
-        reviewed = self.reviewed | {p.uuid for p in group}
+            self._to_album(reject)  # 실패 시 완료 처리 안 함
         try:
-            library.write_json(self.state_file, sorted(reviewed))
+            self._save_reviewed(kind, reviewed | {p.uuid for p in group})
         except OSError as e:
             raise RuntimeError(L(f"앨범에는 추가됐지만 진행 상태 저장 실패: {e}",
                                  f"Added to the album, but could not save progress: {e}")) from e
-        self.reviewed = reviewed  # 디스크 저장 성공 후에만 메모리 반영
-        self.last_marks[group_id] = list(reject)
+        self.last_marks[kind, group_id] = list(reject)
         self._evict([p.uuid for p in group])
         return {"ok": True, "added": len(reject)}
 
@@ -430,6 +477,8 @@ def make_handler(app: App, allowed_hosts: set[str] | None = None, allowed_nets=N
                     pass
                 except ValueError:  # offset·limit 숫자 아님
                     return self._json(400, {"error": L("잘못된 요청", "Bad request")})
+                except Exception as e:  # e.g. the album can't be read → say so, instead of dropping the connection
+                    return self._json(500, {"error": str(e)})
             self._json(404, {"error": "not found"})
 
         def do_POST(self):
@@ -455,6 +504,9 @@ def make_handler(app: App, allowed_hosts: set[str] | None = None, allowed_nets=N
                         raise ValueError
                 if self.path == "/api/unmark" and not isinstance(body["group_id"], str):
                     raise ValueError
+                kind = body.get("kind", "groups")
+                if self.path in ("/api/mark", "/api/unmark") and kind not in ("groups", "dups"):
+                    raise ValueError
                 if self.path == "/api/video" and (not isinstance(body["uuid"], str)
                                                   or not isinstance(body.get("start", False), bool)):
                     raise ValueError
@@ -477,8 +529,8 @@ def make_handler(app: App, allowed_hosts: set[str] | None = None, allowed_nets=N
                 if self.path == "/api/uncandidate":
                     return self._json(200, app.remove_candidates(uuids))
                 if self.path == "/api/unmark":
-                    return self._json(200, app.unmark(body["group_id"]))
-                return self._json(200, app.mark(group_id, reject))
+                    return self._json(200, app.unmark(body["group_id"], kind))
+                return self._json(200, app.mark(group_id, reject, kind))
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             except Exception as e:
@@ -615,7 +667,7 @@ def main(argv=None):
               list_albums=library.candidate_albums, delete=library.delete_photos,
               prefetch=previews.push, forget=previews.forget, preview_dir=library.PREVIEW_DIR,
               videos=library.VideoJobs(), reload=reload_library, remove_from_album=library.remove_from_album,
-              stats_file=library.CACHE_DIR / "stats.json")
+              stats_file=library.CACHE_DIR / "stats.json", same_picture=library.same_picture)
     if n := app.prune_previews():
         print(L(f"다 본 사진의 고화질 캐시 {n}장 정리",
                 f"Cleared {plural(n, 'cached high-res preview')} no longer needed"), flush=True)

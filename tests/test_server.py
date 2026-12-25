@@ -531,3 +531,80 @@ def test_load_error_hint_matches_the_cause(error, hint, monkeypatch):
     assert str(error) in text
     assert [h for h in ("reinstall", "--library", "Full Disk Access") if h in text] == \
         ([] if hint is None else ["reinstall" if hint == "osxphotos" else hint])
+
+
+def copies():
+    """a1–a3: a similar group, b: a copy of a1 months later, c + d: copies a year apart."""
+    ps = [Photo(uuid=f"a{i}", date=T0 + timedelta(minutes=i), size=10, hash=0xFF << 8 * i, pixels=12) for i in range(1, 4)]
+    return ps + [Photo(uuid="b", date=T0 + timedelta(days=90), size=5, hash=0xFF << 8, pixels=2),
+                 Photo(uuid="c", date=T0 + timedelta(days=1), size=70, hash=0xABCD << 40, pixels=12),
+                 Photo(uuid="d", date=T0 + timedelta(days=366), size=60, hash=0xABCD << 40, pixels=12)]
+
+
+def dup_ids(app):
+    return [[p["uuid"] for p in d["photos"]] for d in app.get("dups", {})]
+
+
+def test_duplicates_flow(tmp_path):
+    album = []
+    app = App(copies(), album.extend, tmp_path / "s.json", list_albums=lambda: {"x": list(album)},
+              remove_from_album=lambda us: [album.remove(u) for u in us] and len(us))
+    base, srv = serve(app)
+    try:
+        first, second = json.loads(get(base + "/api/dups")[1])  # frees the most first
+        assert (first["best"], first["size_saving"]) == ("c", 60) and (second["best"], second["size_saving"]) == ("a1", 5)
+        assert post(base + "/api/mark", {"kind": "nope", "group_id": "c", "reject": []})[0] == 400
+        assert post(base + "/api/mark", {"kind": [], "group_id": "c", "reject": []})[0] == 400
+        assert post(base + "/api/mark", {"group_id": "c", "reject": ["d"]})[0] == 400  # not a similar group
+        assert post(base + "/api/mark", {"kind": "dups", "group_id": "c", "reject": ["a2"]})[0] == 400
+        assert album == []
+        assert post(base + "/api/mark", {"kind": "dups", "group_id": "c", "reject": ["d"]}) == (200, {"ok": True, "added": 1})
+        assert album == ["d"] and dup_ids(app) == [["a1", "b"]]
+        assert post(base + "/api/unmark", {"group_id": "c"})[0] == 400
+        assert post(base + "/api/unmark", {"kind": "dups", "group_id": "c"}) == (200, {"ok": True, "removed": 1})
+        assert album == [] and dup_ids(app) == [["c", "d"], ["a1", "b"]]
+    finally:
+        srv.shutdown()
+
+
+def test_duplicates_and_similar_groups_are_reviewed_apart(tmp_path):
+    ps, state = copies(), tmp_path / "s.json"
+    App(ps, lambda u: None, state).mark("a1", ["a2", "a3"])
+    app = App(ps, lambda u: None, state)
+    assert app.get("groups", {}) == [] and ["a1", "b"] in dup_ids(app)  # same id "a1" in both
+    app.mark("a1", [], "dups")
+    assert dup_ids(App(ps, lambda u: None, state)) == [["c", "d"]]  # kept after a restart
+    state.unlink()
+    assert len(App(ps, lambda u: None, state).get("groups", {})) == 1
+
+
+def test_duplicates_never_offer_to_keep_a_candidate(tmp_path):
+    """Otherwise its copy is rejected in favor of a photo that is about to be deleted, and both are lost."""
+    ps = copies() + [Photo(uuid="e", date=T0 + timedelta(days=400), size=1, hash=0xABCD << 40)]
+    app = App(ps, lambda u: None, tmp_path / "s.json", list_albums=lambda: {"x": ["c", "a1"]})
+    (d,) = app.get("dups", {})
+    assert d["best"] == "d" and [p["uuid"] for p in d["photos"]] == ["d", "e"]
+
+    seen = []
+    app = App(ps, lambda u: seen.append(dup_ids(app)), tmp_path / "s2.json")
+    app.add_candidates(["c"])  # still on its way to the album
+    assert seen == [[["a1", "b"], ["d", "e"]]] and not app.adding
+
+
+def test_duplicates_say_why_the_album_cannot_be_read(tmp_path):
+    def denied():
+        raise RuntimeError("Not authorized to send Apple events to Photos")
+
+    base, srv = serve(App(copies(), lambda u: None, tmp_path / "s.json", list_albums=denied))
+    try:
+        with pytest.raises(urllib.error.HTTPError) as e:
+            get(base + "/api/dups")
+        assert e.value.code == 500 and "Not authorized" in json.loads(e.value.read())["error"]
+    finally:
+        srv.shutdown()
+
+
+def test_copies_inside_one_similar_group_are_not_listed_again(tmp_path):
+    ps = [Photo(uuid=f"u{i}", date=T0 + timedelta(minutes=i), size=1, hash=7) for i in range(3)]
+    app = App(ps, lambda u: None, tmp_path / "s.json")
+    assert len(app.groups) == 1 and dup_ids(app) == []
