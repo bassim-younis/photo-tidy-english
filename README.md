@@ -11,6 +11,7 @@ Tidy your **iCloud / Mac Photos** library from a local web UI — on your Mac, o
 | Tab | |
 |---|---|
 | **Similar groups** | Shots taken in a row at the same spot (≤5 min, ≤100 m, perceptually similar) are grouped; the best one is suggested (★), the rest are marked as delete candidates. One key/tap confirms the whole group. |
+| **Duplicates** | The same picture saved more than once, whatever the date: re-imports, resized copies, photos that came back through a chat. The highest-resolution copy is suggested (★), then the one with camera info, then the first one added. Photos only, not videos or screenshots. |
 | **All** | The whole library by month. Filters: 📱 screenshots · 😵 failed shots (Apple's on-device "failure" score) · 💥 burst leftovers · 🎬 videos · oldest. Select by tap, by month, or the whole filter. |
 | **Videos** | Largest first, with duration and the storyboard frames Photos keeps locally — see what a video is without downloading it. Favorites are marked ♥. |
 | **Size / Places / Trips** | Biggest items, country › city, and trips detected automatically (consecutive days ≥50 km from every "home"). |
@@ -95,7 +96,7 @@ photo-tidy --install-autostart # start automatically at login (see below)
 
 `--tailscale` accepts connections only from this Mac and your Tailscale network (100.64.0.0/10); other devices on the same Wi-Fi get 403. While serving remotely, the Mac is kept awake (`caffeinate`).
 
-**Keyboard (groups)**: `←/→` move · `Space` large preview · `X`/click keep ✓ ↔ candidate ✕ · `Enter` confirm · `↑/↓` previous/next group. Other tabs: hover + `Space`.
+**Keyboard (groups, duplicates)**: `←/→` move · `Space` large preview · `X`/click keep ✓ ↔ candidate ✕ · `Enter` confirm · `↑/↓` previous/next group. Other tabs: hover + `Space`.
 
 **Touch**: tap = select/toggle · long-press = large preview (tap the photo to toggle, swipe to move) · swipe the group screen = previous/next group · bottom bar for confirm / send.
 

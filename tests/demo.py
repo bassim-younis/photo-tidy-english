@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 
 from photo_tidy.analyze import Photo
 from photo_tidy.lang import L, plural
-from photo_tidy.library import ALBUM, ALBUM_EN, add_hashes
+from photo_tidy.library import ALBUM, ALBUM_EN, add_hashes, same_picture
 from photo_tidy.server import App, make_handler
 
 tmp = Path(tempfile.mkdtemp())
@@ -55,6 +55,12 @@ for i in range(4):  # 스크린샷 (📷 전체 › 📱 스크린샷 필터)
     add(f"shot{i}", t + timedelta(days=40, hours=i), None, None, None, scene(f"shot{i}", "#ffffff", "#dddddd", 150), is_screenshot=True)
 for i in range(3):  # 실패작 (어둡게 찍힘)
     add(f"fail{i}", t + timedelta(days=50, hours=i), 37.5665, 126.978, "서울", scene(f"fail{i}", "#050505", "#0a0a0a", 100), failure=-0.4)
+with Image.open(tmp / "jeju3.jpg") as img:  # the same photo saved again later from a chat: smaller, recompressed
+    img.resize((180, 180)).save(tmp / "chat.jpg", quality=50)
+add("chat", jeju + timedelta(days=70), None, None, None, str(tmp / "chat.jpg"), pixels=1_000_000)
+photos[-1].size = 300_000
+for i in range(2):  # imported twice
+    add(f"twice{i}", t + timedelta(days=60 + 30 * i), 37.5665, 126.978, "서울", str(tmp / "home3.jpg"), pixels=12_000_000, has_exif=True)
 
 for p in photos:
     p.preview = p.thumb  # 데모는 썸네일 = 크게 보기
@@ -70,7 +76,7 @@ def fake_delete(uuids):
 
 app = App(photos, album.extend, tmp / "state.json", settings_file=tmp / "settings.json",
           list_albums=lambda: {L(ALBUM, ALBUM_EN): list(album)}, delete=fake_delete,
-          remove_from_album=lambda uuids: len([album.remove(u) for u in uuids if u in album]))
+          remove_from_album=lambda uuids: len([album.remove(u) for u in uuids if u in album]), same_picture=same_picture)
 print(L(f"묶음 {len(app.groups)}개, 여행 {len(app.trips)}개",
         f"{plural(len(app.groups), 'group')}, {plural(len(app.trips), 'trip')}") + " → http://localhost:8799")
 ThreadingHTTPServer(("127.0.0.1", 8799), make_handler(app)).serve_forever()

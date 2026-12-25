@@ -198,6 +198,7 @@
   <div class="brand"><i></i><span>photo-tidy</span></div>
   <nav>
     <button data-tab="groups" data-en="Similar groups">비슷한 묶음</button>
+    <button data-tab="dups" data-en="Duplicates">중복</button>
     <button data-tab="all" data-en="All">전체</button>
     <button data-tab="videos" data-en="Videos">영상</button>
     <button data-tab="size" data-en="Size">용량</button>
@@ -258,7 +259,7 @@ const post = (path, body) => api(path, { method: "POST", headers: { "Content-Typ
 
 function tile(uuid, label = "", cls = "", star = false, title = "") {
   if (current === "all" && CAND.has(uuid)) cls += " cand";  // 전체 탭: ✕(선택)와 구분
-  else if (!["groups", "cands", "all"].includes(current) && CAND.has(uuid)) cls += " drop";  // 다른 탭: 삭제 후보에 넣은 사진은 ✕
+  else if (!["groups", "dups", "cands", "all"].includes(current) && CAND.has(uuid)) cls += " drop";  // 다른 탭: 삭제 후보에 넣은 사진은 ✕
   return `<div class="tile ${cls}" data-uuid="${esc(uuid)}" title="${esc(title)}">` +
     `<img loading="lazy" src="/thumb/${encodeURIComponent(uuid)}" onerror="this.remove()">` +
     (star ? `<span class="star">★</span>` : "") + `<span class="badge"></span>` +
@@ -386,7 +387,7 @@ function pvCaption() {
   const u = PV.list[PV.i];
   const state = PV.keepSet ? (PV.keepSet.has(u) ? ` · <b style='color:var(--keep)'>${L("남김", "Keep")} ✓</b>` : ` · <b style='color:var(--drop)'>${L("삭제 후보", "Delete candidate")} ✕</b>`) : "";
   const gp = PV.keepSet && G.list[G.i] ? G.list[G.i].photos.find(p => p.uuid === u) : null;
-  const score = gp ? ` · ${esc(scoreLabel(gp))}${gp.uuid === G.list[G.i].best ? " ★" : ""}` : "";
+  const score = gp ? ` · ${esc(setLabel(gp))}${gp.uuid === G.list[G.i].best ? " ★" : ""}` : "";
   $("#pv [data-a=keep]").style.display = PV.keepSet ? "" : "none";
   const cb = $("#pv [data-a=cand]");
   cb.style.display = PV.keepSet ? "none" : "";
@@ -471,7 +472,7 @@ document.addEventListener("pointerdown", e => {
   if (!tile || e.pointerType === "mouse" || e.target.closest(".undo")) return;
   press = { tile, x: e.clientX, y: e.clientY, fired: false, timer: setTimeout(() => {
     press.fired = true;
-    if (current === "groups") {
+    if (current in SETS) {
       setCursor([...view.querySelectorAll(".grid .tile")].indexOf(tile));
       openGroupPreview();
     } else pvFromTile(tile);
@@ -486,7 +487,7 @@ const cancelPress = e => {
 ["pointerup", "pointercancel", "pointermove"].forEach(ev => document.addEventListener(ev, cancelPress));
 // 묶음 화면 좌우로 밀기 = 이전/다음 묶음 (태블릿)
 let gswipe = null;
-view.addEventListener("pointerdown", e => { gswipe = current === "groups" && e.pointerType !== "mouse" ? { x: e.clientX, y: e.clientY } : null; });
+view.addEventListener("pointerdown", e => { gswipe = current in SETS && e.pointerType !== "mouse" ? { x: e.clientX, y: e.clientY } : null; });
 view.addEventListener("pointerup", e => {
   if (!gswipe || PV.open) return;
   const dx = e.clientX - gswipe.x, dy = e.clientY - gswipe.y;
@@ -495,7 +496,7 @@ view.addEventListener("pointerup", e => {
 });
 document.addEventListener("click", e => {
   if (Date.now() < suppressUntil) { e.stopPropagation(); e.preventDefault(); return; }
-  if (!["groups", "all"].includes(current) && !e.target.closest(".undo")) pvFromTile(e.target.closest(".grid .tile"));  // 다른 탭: 탭 = 크게 보기
+  if (!["groups", "dups", "all"].includes(current) && !e.target.closest(".undo")) pvFromTile(e.target.closest(".grid .tile"));  // 다른 탭: 탭 = 크게 보기
 }, true);
 // 길게 누르기 = 크게 보기인데, 손가락이 그대로 있으면 Chrome이 새로 뜬 크게 보기 이미지에 이미지 메뉴(저장 등)를 띄움
 // → 사진 칸뿐 아니라 크게 보기 화면 전체에서 막음 (영상은 브라우저 재생 조작 때문에 예외)
@@ -504,8 +505,11 @@ document.addEventListener("contextmenu", e => {
 });
 
 // ── 비슷한 묶음 ─────────────────────────────
-const G = { list: [], i: 0, cur: 0, keep: new Set(), done: 0, start: 0, shown: false };  // done/start = 이번 세션 진행률, shown = the group is on screen (not while the tab loads)
-const resetKeep = () => { G.cur = 0; G.keep = new Set(G.list.length ? [G.list[G.i].best] : []); };
+// The Duplicates tab works the same way on sets of copies. G = the state of whichever of the two tabs is open (or was last)
+const newSets = kind => ({ kind, list: [], i: 0, cur: 0, keep: new Set(), done: 0, start: 0, shown: false });  // done/start = 이번 세션 진행률, shown = the group is on screen (not while the tab loads)
+const SETS = { groups: newSets("groups"), dups: newSets("dups") };
+let G = SETS.groups;
+const resetKeep = (S = G) => { S.cur = 0; S.keep = new Set(S.list.length ? [S.list[S.i].best] : []); };
 
 function setCursor(i) {
   const tiles = view.querySelectorAll(".grid .tile");
@@ -523,14 +527,14 @@ function toggleKeep(u) {
 
 function renderGroup() {
   if (!G.shown) return;
-  if (!G.list.length) { view.innerHTML = `<p class="empty">${L("정리할 묶음이 없습니다", "No groups left to review")} 🎉</p>`; return; }
-  const g = G.list[G.i];
+  if (!G.list.length) { view.innerHTML = `<p class="empty">${G.kind === "dups" ? L("정리할 중복 사진이 없습니다", "No duplicates left to review") : L("정리할 묶음이 없습니다", "No groups left to review")} 🎉</p>`; return; }
+  const g = G.list[G.i], dups = G.kind === "dups";
   const drop = g.photos.filter(p => !G.keep.has(p.uuid));
   const when = g.photos[0].date.replace("T", " ").slice(0, 16);
   view.innerHTML = `
     <div class="bar">
-      <span class="info"><span class="gnum">${L("묶음", "Group")} ${G.i + 1}</span><span class="gof">/ ${G.list.length.toLocaleString()}</span>
-        <span class="meta">${esc(when)}${g.photos[0].city ? " · " + esc(g.photos[0].city) : ""} · ${L(`${g.photos.length}장`, plural(g.photos.length, "photo"))}</span>
+      <span class="info"><span class="gnum">${dups ? L("중복", "Duplicate") : L("묶음", "Group")} ${G.i + 1}</span><span class="gof">/ ${G.list.length.toLocaleString()}</span>
+        <span class="meta">${dups ? "" : `${esc(when)}${g.photos[0].city ? " · " + esc(g.photos[0].city) : ""} · `}${L(`${g.photos.length}장`, plural(g.photos.length, dups ? "copy" : "photo", dups ? "copies" : "photos"))}</span>
         <span class="pill k">✓ ${L(`남김 ${G.keep.size}`, `${G.keep.size} kept`)}</span><span class="pill d">✕ ${L(`후보 ${drop.length}`, plural(drop.length, "candidate"))} · ${fmt(drop.reduce((a, p) => a + p.size, 0))}</span></span>
       <button id="prev" title="${L("이전 묶음", "Previous group")} (↑)">↑</button>
       <button id="keepall">${L("전부 남기기", "Keep all")}</button>
@@ -538,14 +542,16 @@ function renderGroup() {
       <button id="next" title="${L("다음 묶음", "Next group")} (↓)">↓</button>
     </div>
     <div class="progress" title="${L("이번에 정리한 묶음", "Groups reviewed this session:")} ${G.done} / ${G.start}"><i style="width:${G.start ? (100 * G.done / G.start).toFixed(1) : 0}%"></i></div>
-    <p class="hint">★ ${g.people ? L("추천 = 얼굴(품질·눈 뜸·웃음) 65% + Apple 사진 점수 35%", "Best = 65% faces (quality, open eyes, smile) + 35% Apple photo score")
-      : L("추천 = Apple 사진 점수(초점·조명·구도)", "Best = Apple photo score (focus, lighting, composition)")} · ${L("♥ 즐겨찾기 우선 · 😑 눈 감음 · 😊 웃음", "♥ favorites first · 😑 eyes closed · 😊 smiling")}</p>
+    <p class="hint">★ ${dups ? L("추천 = 해상도가 가장 큰 것, 같으면 카메라 정보가 있는 것, 먼저 들어온 것 · ♥ 즐겨찾기 우선 · 편집한 사본일 수 있으니 크게 보고 확인하세요",
+      "Best = highest resolution, then the one with camera info, then the first one added · ♥ favorites first · a copy may be an edit you want, so preview before confirming")
+      : g.people ? L("추천 = 얼굴(품질·눈 뜸·웃음) 65% + Apple 사진 점수 35%", "Best = 65% faces (quality, open eyes, smile) + 35% Apple photo score")
+      : L("추천 = Apple 사진 점수(초점·조명·구도)", "Best = Apple photo score (focus, lighting, composition)")}${dups ? "" : L(" · ♥ 즐겨찾기 우선 · 😑 눈 감음 · 😊 웃음", " · ♥ favorites first · 😑 eyes closed · 😊 smiling")}</p>
     <p class="hint touch">${L("사진 탭 = 남김✓·후보✕ · 길게 누르기 = 크게 보기(사진 탭 = 남김/후보, 좌우로 밀어 넘기기) · 화면을 좌우로 밀면 이전/다음 묶음",
       "Tap a photo = keep ✓ / candidate ✕ · Long-press = preview (tap = keep/candidate, swipe = browse) · Swipe the screen left or right = next/previous group")}</p>
     <p class="hint key">${L("<kbd>←</kbd><kbd>→</kbd> 사진 이동 · <kbd>Space</kbd> 크게 보기 · <kbd>X</kbd>/클릭 남김✓·후보✕ · <kbd>Enter</kbd> 확정 · <kbd>↑</kbd><kbd>↓</kbd> 묶음 이동",
       "<kbd>←</kbd><kbd>→</kbd> Move between photos · <kbd>Space</kbd> Preview · <kbd>X</kbd>/click Keep ✓ / candidate ✕ · <kbd>Enter</kbd> Confirm · <kbd>↑</kbd><kbd>↓</kbd> Previous/next group")}</p>
     <div class="grid">${g.photos.map(p =>
-      tile(p.uuid, scoreLabel(p), G.keep.has(p.uuid) ? "keep" : "drop", p.uuid === g.best, scoreTitle(p))).join("")}</div>
+      tile(p.uuid, setLabel(p), G.keep.has(p.uuid) ? "keep" : "drop", p.uuid === g.best, dups ? "" : scoreTitle(p))).join("")}</div>
     <div class="gbar touch"><button data-g="prev">◀</button><button data-g="keepall">${L("전부 남기기", "Keep all")}</button>
       <button data-g="ok" class="primary">${L(`확정 ✓ (✕ ${drop.length}장)`, `Confirm ✓ (✕ ${drop.length})`)}</button><button data-g="next">▶</button></div>`;
   view.querySelectorAll("[data-g]").forEach(b => b.onclick = () =>
@@ -563,6 +569,8 @@ function renderGroup() {
 
 const scoreLabel = p => `${L(`${Math.round(p.rank * 100)}점`, `Score ${Math.round(p.rank * 100)}`)} · ${fmt(p.size)}` +
   (p.favorite ? " ♥" : "") + (p.eyes_closed ? " 😑" : "") + (p.smile ? " 😊" : "");
+const setLabel = p => G.kind === "groups" ? scoreLabel(p)
+  : `${day(p.date)} · ${p.pixels ? (p.pixels / 1e6).toFixed(1) + " MP · " : ""}${fmt(p.size)}${p.favorite ? " ♥" : ""}`;
 const scoreTitle = p => `${L("Apple 사진 점수", "Apple photo score")} ${p.score}` +
   (p.face === null ? L(" · 얼굴 없음", " · no face")
     : ` · ${L("얼굴", "face")} ${p.face}${p.eyes_closed ? L(" (눈 감음)", " (eyes closed)") : ""}${p.smile ? L(" (웃음)", " (smiling)") : ""}`);
@@ -595,23 +603,23 @@ let busy = false;
 async function confirmGroup() {
   if (busy || !G.shown || !G.list.length) return;
   busy = true;
-  const g = G.list[G.i], idx = G.i;
+  const S = G, g = G.list[G.i], idx = G.i;  // S: the other tab may be open by the time Photos answers
   const btns = [...view.querySelectorAll("#ok, [data-g=ok]")];
   btns.forEach(b => { b.disabled = true; b.dataset.label = b.innerHTML; b.textContent = L("확정 중…", "Confirming…"); });
   const slow = setTimeout(() => showOk(L("Photos 응답을 기다리는 중… (Photos 앱이 바쁘면 몇 초 걸려요)", "Waiting for Photos… (may take a few seconds if Photos is busy)")), 3000);
   const reject = g.photos.filter(p => !G.keep.has(p.uuid)).map(p => p.uuid);
   try {
-    await post("mark", { group_id: g.id, reject });
+    await post("mark", { kind: S.kind, group_id: g.id, reject });
     showErr(""); banner("#okmsg", "");
-    G.list = G.list.filter(x => x.id !== g.id);  // 인덱스 아닌 id로 제거
-    G.done++;
-    G.i = Math.min(G.i, Math.max(0, G.list.length - 1));
-    resetKeep();
+    S.list = S.list.filter(x => x.id !== g.id);  // 인덱스 아닌 id로 제거
+    S.done++;
+    S.i = Math.min(S.i, Math.max(0, S.list.length - 1));
+    resetKeep(S);
     if (PV.open) pvClose();
     renderGroup();
     lookahead();
     refreshStats(); refreshCandidates();
-    showUndo(g, idx, reject.length);
+    showUndo(S, g, idx, reject.length);
   } catch (e) {
     showErr(L("확정 실패: ", "Could not confirm: ") + e.message);
     btns.forEach(b => { b.disabled = false; b.innerHTML = b.dataset.label; });  // 실패: 같은 묶음 그대로 → 버튼 복구
@@ -623,7 +631,7 @@ async function confirmGroup() {
 
 // 확정 직후 8초 동안 되돌리기 (잘못 누른 경우: 후보로 보낸 사진을 앨범에서 빼고 묶음을 다시 목록에)
 let undoTimer = null;
-function showUndo(g, idx, n) {
+function showUndo(S, g, idx, n) {
   const box = $("#undo");
   box.innerHTML = `${L("확정됨", "Confirmed")} · ${n ? L(`✕ ${n}장 후보로`, `✕ ${plural(n, "candidate")}`) : L("전부 남김", "all kept")} <button>↩ ${L("되돌리기", "Undo")}</button>`;
   box.classList.add("show");
@@ -632,11 +640,11 @@ function showUndo(g, idx, n) {
   box.querySelector("button").onclick = async () => {
     box.classList.remove("show");
     try {
-      await post("unmark", { group_id: g.id });
-      G.list.splice(Math.min(idx, G.list.length), 0, g);
-      G.done = Math.max(0, G.done - 1);
-      G.i = Math.min(idx, G.list.length - 1);
-      resetKeep();
+      await post("unmark", { kind: S.kind, group_id: g.id });
+      S.list.splice(Math.min(idx, S.list.length), 0, g);
+      S.done = Math.max(0, S.done - 1);
+      S.i = Math.min(idx, S.list.length - 1);
+      resetKeep(S);
       renderGroup();
       showOk(L("되돌렸어요 — 묶음을 다시 정리할 수 있어요", "Undone. You can review this group again."));
       refreshStats(); refreshCandidates();
@@ -645,7 +653,7 @@ function showUndo(g, idx, n) {
 }
 
 async function showGroups() {
-  G.list = await tabApi("groups");
+  G.list = await tabApi(G.kind);
   G.shown = true;
   G.i = 0;
   if (!G.start) G.start = G.list.length;
@@ -944,12 +952,13 @@ async function showCands() {
   view.querySelectorAll(".tile .undo").forEach(b => b.onclick = e => { e.stopPropagation(); removeCandidate(b.closest(".tile").dataset.uuid); });
 }
 
-const tabs = { groups: showGroups, all: () => showAll(), videos: showVideos, size: () => showSize(), places: showPlaces, trips: showTrips, cands: showCands };
+const tabs = { groups: showGroups, dups: showGroups, all: () => showAll(), videos: showVideos, size: () => showSize(), places: showPlaces, trips: showTrips, cands: showCands };
 let current = "groups";
 async function openTab(tab) {
   current = tab;
   const n = ++opened;
   G.shown = false;
+  G = SETS[tab] || G;
   document.querySelectorAll("nav button[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   view.innerHTML = `<p class="empty">${L("불러오는 중…", "Loading…")}</p>`;
   try { await tabs[tab](); } catch (e) { if (n === opened) showErr(e.message); }
@@ -967,7 +976,7 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (k === "Escape" && $("#st").classList.contains("open")) return closeSettings();
-  if (current !== "groups") {
+  if (!(current in SETS)) {
     if (k === "Space" && pvFromHover()) e.preventDefault();
     return;
   }
