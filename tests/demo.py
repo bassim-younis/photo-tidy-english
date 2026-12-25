@@ -1,6 +1,7 @@
 """합성 라이브러리로 UI 확인: uv run python tests/demo.py → http://localhost:8799"""
 import random
 import tempfile
+import threading
 from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -79,4 +80,6 @@ app = App(photos, album.extend, tmp / "state.json", settings_file=tmp / "setting
           remove_from_album=lambda uuids: len([album.remove(u) for u in uuids if u in album]), same_picture=same_picture)
 print(L(f"묶음 {len(app.groups)}개, 여행 {len(app.trips)}개",
         f"{plural(len(app.groups), 'group')}, {plural(len(app.trips), 'trip')}") + " → http://localhost:8799")
-ThreadingHTTPServer(("127.0.0.1", 8799), make_handler(app)).serve_forever()
+srv = ThreadingHTTPServer(("127.0.0.1", 8799), make_handler(app))
+app.stop = lambda: threading.Timer(0.5, srv.shutdown).start() or False
+srv.serve_forever()

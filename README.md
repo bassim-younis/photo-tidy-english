@@ -100,7 +100,7 @@ photo-tidy --install-autostart # start automatically at login (see below)
 
 **Touch**: tap = select/toggle · long-press = large preview (tap the photo to toggle, swipe to move) · swipe the group screen = previous/next group · bottom bar for confirm / send.
 
-After confirming a group, **↩ Undo** appears for 8 seconds. **⟳** re-reads the Photos library. **⚙️** tunes the grouping/trip parameters live.
+After confirming a group, **↩ Undo** appears for 8 seconds. **⟳** re-reads the Photos library. **⚙️** tunes the grouping/trip parameters live. **⏻** quits photo-tidy: the server, and the helper once it finishes its current photos.
 
 ### Start at login
 
@@ -111,7 +111,7 @@ photo-tidy --uninstall-autostart
 
 macOS ties Full Disk Access to the app that starts the server, so after installing, add **photo-tidy server** (in `~/.photo_tidy/`) to *Full Disk Access* once. Logs: `~/.photo_tidy/server.log` (reset above 5 MB).
 
-If the server exits (crash, Tailscale not up yet, port busy), the launcher restarts it after 30 s. To run new code after `uv tool install --force --reinstall …`, just `pkill -f bin/photo-tidy` — or re-run `--install-autostart`.
+**⏻** also stops the launcher, until the next login. If the server exits any other way (crash, Tailscale not up yet, port busy), the launcher restarts it after 30 s. To run new code after `uv tool install --force --reinstall …`, just `pkill -f bin/photo-tidy` — or re-run `--install-autostart`.
 
 ### Recover capture dates (cloud downloads)
 

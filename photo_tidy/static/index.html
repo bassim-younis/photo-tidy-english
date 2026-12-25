@@ -211,6 +211,7 @@
     <button id="delbtn" class="danger" style="display:none"></button>
     <button id="reloadbtn" class="icon" title="Photos 라이브러리 다시 읽기 (새로 찍은 사진·다른 기기에서 지운 사진 반영)" data-en-title="Reload the Photos library (picks up new photos and ones deleted on other devices)">⟳</button>
     <button id="stbtn" class="icon" title="추출 파라미터" data-en-title="Grouping settings">⚙︎</button>
+    <button id="quitbtn" class="icon" title="photo-tidy 종료" data-en-title="Quit photo-tidy">⏻</button>
   </div>
 </header>
 <div id="err"></div>
@@ -1000,6 +1001,20 @@ $("#reloadbtn").onclick = async () => {
     openTab(current);
   } catch (e) { showErr(L("새로고침 실패: ", "Couldn't reload: ") + e.message); }
   finally { b.disabled = false; b.textContent = "⟳"; }
+};
+$("#quitbtn").onclick = async () => {
+  const remote = !["localhost", "127.0.0.1"].includes(location.hostname);
+  if (remote && !confirm(L("photo-tidy를 종료할까요? 다시 켜려면 Mac에서 실행해야 합니다.", "Quit photo-tidy? You can only start it again on the Mac."))) return;
+  const b = $("#quitbtn"); b.disabled = true;
+  try {
+    if (stSave) await stSave();  // a slider moved just now
+    const r = await post("quit", {});
+    opened++; G.shown = false; $("#st").classList.remove("open");  // nothing may draw over the message
+    document.querySelectorAll("header, #undo, #st, #err, #okmsg").forEach(e => e.style.display = "none");  // timers still use them
+    view.innerHTML = `<p class="empty">${L("photo-tidy를 종료했습니다. 이 탭은 닫아도 됩니다.", "photo-tidy has stopped. You can close this tab.")}<br>${r.autostart
+      ? L("다음에 로그인하면 자동으로 다시 켜집니다.", "It starts again the next time you log in.")
+      : L("다시 켜려면 터미널에서 photo-tidy를 실행하세요.", "To start it again, run photo-tidy in Terminal.")}</p>`;
+  } catch (e) { showErr(L("종료 실패: ", "Couldn't quit: ") + e.message); b.disabled = false; }
 };
 refreshStats().catch(e => showErr(e.message));
 refreshCandidates();
