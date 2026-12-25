@@ -8,7 +8,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from photo_tidy import lang
+from photo_tidy import lang, library
 from photo_tidy.analyze import Photo
 from photo_tidy.server import App, make_handler
 
@@ -512,11 +512,13 @@ def test_errors_follow_language(language, unknown, bad, env, monkeypatch):
 
 @pytest.mark.parametrize("error, hint", [
     (sqlite3.OperationalError("no such table: Z_34ASSETS"), "osxphotos"),
-    (FileNotFoundError("Could not get path to photo library database"), "Full Disk Access"),
-    (PermissionError("Operation not permitted"), "Full Disk Access"),
+    (library.LibraryNotFound("could not find it"), "--library"),
+    (PermissionError(1, "Operation not permitted"), "Full Disk Access"),
+    (sqlite3.OperationalError("unable to open database file"), "Full Disk Access"),
+    (FileNotFoundError("dbfile /nope does not exist"), None),
 ])
 def test_load_error_hint_matches_the_cause(error, hint, monkeypatch):
-    from photo_tidy import library, server
+    from photo_tidy import server
 
     def fail(path):
         raise error
@@ -525,4 +527,7 @@ def test_load_error_hint_matches_the_cause(error, hint, monkeypatch):
     monkeypatch.setattr(library, "load", fail)
     with pytest.raises(SystemExit) as e:
         server._load_or_exit(None)
-    assert hint in str(e.value) and str(error) in str(e.value)
+    text = str(e.value)
+    assert str(error) in text
+    assert [h for h in ("reinstall", "--library", "Full Disk Access") if h in text] == \
+        ([] if hint is None else ["reinstall" if hint == "osxphotos" else hint])

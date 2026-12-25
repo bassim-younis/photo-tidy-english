@@ -494,21 +494,31 @@ def already_running(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def _load_hint(e: Exception) -> str:
+    """What to do about a library that can't be read. "" if we don't know."""
+    if isinstance(e, library.LibraryNotFound):
+        return L("\n→ 라이브러리 경로를 직접 지정하세요: photo-tidy --library ~/Pictures/이름.photoslibrary",
+                 "\n→ Say which library to open: photo-tidy --library ~/Pictures/NAME.photoslibrary")
+    if re.search(r"no such (table|column)", str(e)):  # a newer Photos database layout, not a permission problem
+        return L("\n→ 이 macOS의 Photos 데이터베이스 형식을 osxphotos가 아직 모름 — "
+                 "photo-tidy를 다시 설치해 osxphotos를 최신으로: uv tool install --force --reinstall …",
+                 "\n→ osxphotos doesn't know this macOS version's Photos database yet. "
+                 "Reinstall photo-tidy to get the newest osxphotos: uv tool install --force --reinstall …")
+    if isinstance(e, PermissionError) or re.search(r"not permitted|permission|denied|unable to open database", str(e), re.I):
+        return L("\n→ 시스템 설정 > 개인정보 보호 및 보안 > 전체 디스크 접근 권한에 "
+                 "서버를 띄운 앱(터미널, 또는 자동 실행이면 'photo-tidy server')을 추가하고 다시 실행하세요.",
+                 "\n→ In System Settings › Privacy & Security › Full Disk Access, "
+                 "add the app that started the server (Terminal, or 'photo-tidy server' if it starts at login), "
+                 "then run photo-tidy again.")
+    return ""
+
+
 def _load_or_exit(path):
     print(L("Photos 라이브러리 읽는 중…", "Reading the Photos library…"), flush=True)
     try:
         return library.load(path)
     except Exception as e:
-        if re.search(r"no such (table|column)", str(e)):  # a newer Photos database layout, not a permission problem
-            sys.exit(L(f"라이브러리를 읽을 수 없음: {e}\n→ 이 macOS의 Photos 데이터베이스 형식을 osxphotos가 아직 모름 — "
-                       "photo-tidy를 다시 설치해 osxphotos를 최신으로: uv tool install --force --reinstall …",
-                       f"Could not read the library: {e}\n→ osxphotos doesn't know this macOS version's Photos database yet. "
-                       "Reinstall photo-tidy to get the newest osxphotos: uv tool install --force --reinstall …"))
-        sys.exit(L(f"라이브러리를 읽을 수 없음: {e}\n→ 시스템 설정 > 개인정보 보호 및 보안 > 전체 디스크 접근 권한에 "
-                   "서버를 띄운 앱(터미널, 또는 자동 실행이면 'photo-tidy server')을 추가하고 다시 실행하세요.",
-                   f"Could not read the library: {e}\n→ In System Settings › Privacy & Security › Full Disk Access, "
-                   "add the app that started the server (Terminal, or 'photo-tidy server' if it starts at login), "
-                   "then run photo-tidy again."))
+        sys.exit(L(f"라이브러리를 읽을 수 없음: {e}", f"Could not read the library: {e}") + _load_hint(e))
 
 
 def main(argv=None):

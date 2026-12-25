@@ -78,7 +78,7 @@ The first run computes perceptual hashes of your thumbnails (≈1 min per 20k ph
 
 | Permission | Why | Where |
 |---|---|---|
-| **Full Disk Access** for your terminal app | read the Photos library database (read-only) | System Settings › Privacy & Security › Full Disk Access |
+| **Full Disk Access** for your terminal app | read the Photos library database (read-only); not needed if macOS already lets the terminal read your Pictures folder | System Settings › Privacy & Security › Full Disk Access |
 | **Photos** for the `photo-tidy` helper | high-res previews, album add/remove, deleting | prompted the first time the helper runs |
 | **Automation › Photos** | list the candidates album; add to it via AppleScript if the helper is unavailable | prompted when needed |
 
@@ -89,7 +89,7 @@ If you have an *Apple Development* signing certificate, the helper is signed wit
 ```bash
 photo-tidy                     # local only: http://localhost:8765
 photo-tidy --tailscale         # also from your own Tailscale devices (tablet/phone): http://<your-mac>:8765
-photo-tidy --library ~/Pictures/Other.photoslibrary
+photo-tidy --library ~/Pictures/Other.photoslibrary   # default: the one Photos opened last, or the only one in Pictures
 photo-tidy --install-autostart # start automatically at login (see below)
 ```
 

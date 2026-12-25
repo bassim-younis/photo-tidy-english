@@ -155,3 +155,26 @@ def test_set_dates_sends_uuid_and_epoch_in_chunks():
     assert [(m, len(ls)) for m, ls in calls] == [("setdate", 500), ("setdate", 100)]
     assert calls[0][1][0] == f"u0\t{d.timestamp()}"  # 절대 시각(UTC 초) → 시간대 혼동 없음
     assert library.set_dates({}, helper=fake) == 0
+
+
+def test_library_is_found_without_the_protected_path(tmp_path):
+    from photo_tidy.library import LibraryNotFound, find_library
+    assert find_library(lambda: "/Volumes/X/Mine.photoslibrary", tmp_path) == "/Volumes/X/Mine.photoslibrary"
+    with pytest.raises(LibraryNotFound):
+        find_library(lambda: None, tmp_path)
+    with pytest.raises(LibraryNotFound):
+        find_library(lambda: None, tmp_path / "missing")
+    (tmp_path / "사진 보관함.photoslibrary").mkdir()
+    assert find_library(lambda: None, tmp_path) == str(tmp_path / "사진 보관함.photoslibrary")
+    (tmp_path / "Old.photoslibrary").mkdir()  # opening the wrong one would be worse than asking
+    with pytest.raises(LibraryNotFound, match="Old.photoslibrary"):
+        find_library(lambda: None, tmp_path)
+
+
+def test_unreadable_pictures_is_a_permission_error(tmp_path, monkeypatch):
+    def denied(path):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(library.os, "listdir", denied)
+    with pytest.raises(PermissionError):
+        library.find_library(lambda: None, tmp_path)

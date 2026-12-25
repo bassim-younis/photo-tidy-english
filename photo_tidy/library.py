@@ -31,10 +31,33 @@ def _derivatives(p) -> tuple[str | None, str | None]:
     return (paths[-1], paths[0]) if paths else (None, None)
 
 
+class LibraryNotFound(Exception):
+    pass
+
+
+def find_library(last_opened, pictures: Path | None = None) -> str:
+    """The library Photos opened last. macOS can refuse to tell (the path is in a protected file) even when the
+    library itself is readable, so then the one in Pictures. Never a guess between several."""
+    if path := last_opened():
+        return path
+    pictures = pictures or Path.home() / "Pictures"
+    # by extension: the name depends on the Mac's language. listdir, not glob, which hides a missing permission
+    found = sorted(pictures / n for n in os.listdir(pictures) if n.endswith(".photoslibrary")) if pictures.exists() else []
+    if len(found) == 1:
+        print(L(f"Photos 라이브러리: {found[0]}", f"Photos library: {found[0]}"), flush=True)
+        return str(found[0])
+    raise LibraryNotFound(L("사진 폴더에 라이브러리가 여러 개: ", "several libraries in Pictures: ") + ", ".join(p.name for p in found) if found
+                          else L("Photos 라이브러리 위치를 알 수 없음", "could not find where the Photos library is"))
+
+
 def load(library: str | None = None) -> list[Photo]:
     import osxphotos
+    from osxphotos.utils import get_last_library_path
 
-    db = osxphotos.PhotosDB(dbfile=library) if library else osxphotos.PhotosDB()
+    library = library or find_library(get_last_library_path)
+    if os.path.isdir(library):
+        os.listdir(library)  # no permission → PermissionError here, instead of whatever osxphotos makes of it
+    db = osxphotos.PhotosDB(dbfile=library)
     out = []
     for p in db.photos():
         if p.hidden or p.shared:
