@@ -51,6 +51,7 @@ class Photo:
     filename: str = ""  # 원본 파일명 (날짜 복원 단서)
     added: datetime | None = None  # 라이브러리에 들어온 시각
     has_exif: bool = False  # 카메라 정보 있음
+    pixels: int = 0  # width × height of the original
 
 
 def has_gps(p: Photo) -> bool:
@@ -86,6 +87,54 @@ def similar_groups(photos: list[Photo], pr: Params = DEFAULT) -> list[list[Photo
     if len(cur) >= pr.min_group:
         groups.append(cur)
     return groups
+
+
+# Bits two fingerprints may differ and still be the same picture (resized, recompressed). Fingerprints alone are not
+# enough: a shot taken seconds later is often as close as a copy. So duplicates() also looks at the dates and pictures.
+DUP_MAX = 4
+_BANDS = [(s, (1 << w) - 1) for s, w in ((0, 13), (13, 13), (26, 13), (39, 13), (52, 12))]
+
+
+def _copy_dates(a: Photo, b: Photo) -> bool:
+    """A copy keeps the date or gets a new one when it is saved. Moments apart = two shots."""
+    return a.date == b.date or abs(b.date - a.date) > timedelta(minutes=5)
+
+
+def duplicates(photos: list[Photo], same_picture=lambda a, b: True) -> list[list[Photo]]:
+    """The same picture saved more than once, anywhere in the library. Every photo in a set was compared with the
+    first one, so a set can't drift from one picture to another.
+    Comparing all pairs would take minutes: with 4 bits different, at least one of 5 bands is equal → look only there."""
+    cands = sorted((p for p in photos if not p.is_movie and not p.is_screenshot and p.hash is not None),
+                   key=lambda p: (p.date, p.uuid))
+    same_hash: dict[int, list[Photo]] = {}
+    for p in cands:
+        same_hash.setdefault(p.hash, []).append(p)
+    index: list[dict[int, list[int]]] = [{} for _ in _BANDS]
+    for h in same_hash:
+        for (shift, mask), band in zip(_BANDS, index):
+            band.setdefault(h >> shift & mask, []).append(h)
+
+    def near(h: int) -> list[Photo]:
+        hs = {x for (shift, mask), band in zip(_BANDS, index) for x in band[h >> shift & mask]
+              if (x ^ h).bit_count() <= DUP_MAX}
+        return [p for x in hs for p in same_hash[x]]
+
+    near_of = {h: near(h) for h in same_hash}
+    out, used = [], set()
+    for first in cands:
+        if first.uuid in used:
+            continue
+        copies = [p for p in near_of[first.hash] if p is not first and p.uuid not in used
+                  and _copy_dates(first, p) and same_picture(first, p)]
+        if copies:
+            out.append([first] + sorted(copies, key=lambda p: (p.date, p.uuid)))
+            used |= {p.uuid for p in out[-1]}
+    return out
+
+
+def original(copies: list[Photo]) -> Photo:
+    """The copy to keep: re-saved ones are usually smaller, have lost the camera info, and came in later."""
+    return max(copies, key=lambda p: (p.favorite, p.pixels, p.has_exif, -(p.added or p.date).timestamp()))
 
 
 # 사람이 나온 묶음에서 얼굴 점수 비중. 나머지는 Apple 미적 점수(score.overall).

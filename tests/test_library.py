@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 
 from photo_tidy.analyze import DEFAULT, Photo
 from photo_tidy import lang, library
-from photo_tidy.library import add_hashes
+from photo_tidy.library import add_hashes, same_picture
 
 
 def scene(path, shift=0, flip=False):
@@ -178,3 +178,14 @@ def test_unreadable_pictures_is_a_permission_error(tmp_path, monkeypatch):
     monkeypatch.setattr(library.os, "listdir", denied)
     with pytest.raises(PermissionError):
         library.find_library(lambda: None, tmp_path)
+
+
+def test_same_picture_accepts_a_saved_copy_but_not_another_shot(tmp_path):
+    a = P("a", scene(tmp_path / "a.jpg"))
+    with Image.open(a.thumb) as img:
+        img.resize((120, 120)).save(tmp_path / "copy.jpg", quality=50)
+        img.convert("RGB").point(lambda v: min(255, v + 40)).save(tmp_path / "edit.jpg")
+    assert same_picture(a, P("copy", str(tmp_path / "copy.jpg")))
+    assert not same_picture(a, P("shot", scene(tmp_path / "shot.jpg", shift=8)))  # a similar group, not a copy
+    assert not same_picture(a, P("edit", str(tmp_path / "edit.jpg")))
+    assert not same_picture(a, P("none", None)) and not same_picture(P("gone", str(tmp_path / "gone.jpg")), a)

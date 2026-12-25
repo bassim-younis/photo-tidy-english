@@ -1,6 +1,8 @@
+import random
 from datetime import datetime, timedelta
 
-from photo_tidy.analyze import Params, Photo, best, face_score, homes, rank, places, similar_groups, size_by_year, trips
+from photo_tidy.analyze import (DUP_MAX, Params, Photo, best, duplicates, face_score, homes, original, rank, places, similar_groups, size_by_year,
+                                trips)
 
 T0 = datetime(2026, 7, 1, 12, 0)
 SEOUL = (37.5665, 126.9780)
@@ -116,3 +118,40 @@ def test_best_prefers_open_eyes_in_people_groups():
     good.face = face_score([(0.5, 2, 0)])[0]
     assert best([blink, good]).uuid == "u1"  # Apple 점수 높아도 눈 감으면 밀림
     assert rank(good, people=False) == 0.3  # 풍경 묶음 → Apple 점수 그대로
+
+
+def test_duplicates_ignore_date_and_place_but_not_looks():
+    a = [ph(0, h=0xF0F0), ph(1, minutes=60 * 24 * 300, gps=JEJU, h=0xF0F0 ^ 0b1111)]  # months later, 4 bits off
+    other = ph(2, minutes=9, h=0xF0F0 ^ 0b11111)  # 5 bits off the first
+    shot = ph(3, h=0xF0F0, is_screenshot=True)
+    nohash = ph(4, h=None)
+    assert [[p.uuid for p in d] for d in duplicates(a + [other, shot, nohash])] == [["u0", "u1"]]
+
+
+def test_duplicates_find_every_pair_within_the_limit():
+    rnd = random.Random(3)
+    for bits in range(DUP_MAX + 2):
+        for i in range(200):
+            h = rnd.getrandbits(64)
+            other = h
+            for b in rnd.sample(range(64), bits):
+                other ^= 1 << b
+            assert len(duplicates([ph(0, h=h), ph(1, minutes=60, h=other)])) == (bits <= DUP_MAX)
+
+
+def test_original_is_the_favorite_then_the_largest_with_camera_info_then_the_first_added():
+    def c(i, **kw):
+        return ph(i, **{"pixels": 12_000_000, "has_exif": True, "added": T0 + timedelta(days=i)} | kw)
+    assert original([c(1), c(2, pixels=2_000_000, favorite=True)]).uuid == "u2"
+    assert original([c(1, pixels=2_000_000), c(2)]).uuid == "u2"
+    assert original([c(1, has_exif=False), c(2)]).uuid == "u2"
+    assert original([c(2), c(1)]).uuid == "u1"
+    assert original([c(3, added=None), c(1)]).uuid == "u3"  # no added date → its own date, T0
+
+
+def test_duplicates_are_copies_not_the_next_shot():
+    assert duplicates([ph(0), ph(1, minutes=1)]) == []  # two shots
+    assert len(duplicates([ph(0), ph(1)])) == 1  # imported twice: same date
+    assert duplicates([ph(0), ph(1, minutes=60)], lambda a, b: False) == []
+    pairs = duplicates([ph(0), ph(1, minutes=60), ph(2, minutes=120)], lambda a, b: "u1" not in (a.uuid, b.uuid))
+    assert [[p.uuid for p in d] for d in pairs] == [["u0", "u2"]]
