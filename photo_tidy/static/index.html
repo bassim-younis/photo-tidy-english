@@ -248,6 +248,12 @@ const api = async (path, opts) => {
   if (!r.ok) throw new Error(body.error || r.status);
   return body;
 };
+// For drawing a tab: once another tab is opened the answer never arrives, so a slow tab can't draw over the one on screen
+let opened = 0;
+const tabApi = async path => {
+  const n = opened, r = await api(path);
+  return n === opened ? r : new Promise(() => {});
+};
 const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 function tile(uuid, label = "", cls = "", star = false, title = "") {
@@ -498,7 +504,7 @@ document.addEventListener("contextmenu", e => {
 });
 
 // ── 비슷한 묶음 ─────────────────────────────
-const G = { list: [], i: 0, cur: 0, keep: new Set(), done: 0, start: 0 };  // done/start = 이번 세션 진행률
+const G = { list: [], i: 0, cur: 0, keep: new Set(), done: 0, start: 0, shown: false };  // done/start = 이번 세션 진행률, shown = the group is on screen (not while the tab loads)
 const resetKeep = () => { G.cur = 0; G.keep = new Set(G.list.length ? [G.list[G.i].best] : []); };
 
 function setCursor(i) {
@@ -516,6 +522,7 @@ function toggleKeep(u) {
 }
 
 function renderGroup() {
+  if (!G.shown) return;
   if (!G.list.length) { view.innerHTML = `<p class="empty">${L("정리할 묶음이 없습니다", "No groups left to review")} 🎉</p>`; return; }
   const g = G.list[G.i];
   const drop = g.photos.filter(p => !G.keep.has(p.uuid));
@@ -577,7 +584,7 @@ function lookahead() {
 }
 
 function move(d) {
-  if (busy || !G.list.length) return;
+  if (busy || !G.shown || !G.list.length) return;
   G.i = (G.i + d + G.list.length) % G.list.length;
   resetKeep();
   renderGroup();
@@ -586,7 +593,7 @@ function move(d) {
 
 let busy = false;
 async function confirmGroup() {
-  if (busy || !G.list.length) return;
+  if (busy || !G.shown || !G.list.length) return;
   busy = true;
   const g = G.list[G.i], idx = G.i;
   const btns = [...view.querySelectorAll("#ok, [data-g=ok]")];
@@ -601,7 +608,7 @@ async function confirmGroup() {
     G.i = Math.min(G.i, Math.max(0, G.list.length - 1));
     resetKeep();
     if (PV.open) pvClose();
-    if (current === "groups") renderGroup();
+    renderGroup();
     lookahead();
     refreshStats(); refreshCandidates();
     showUndo(g, idx, reject.length);
@@ -630,7 +637,7 @@ function showUndo(g, idx, n) {
       G.done = Math.max(0, G.done - 1);
       G.i = Math.min(idx, G.list.length - 1);
       resetKeep();
-      if (current === "groups") renderGroup();
+      renderGroup();
       showOk(L("되돌렸어요 — 묶음을 다시 정리할 수 있어요", "Undone. You can review this group again."));
       refreshStats(); refreshCandidates();
     } catch (e) { showErr(L("되돌리기 실패: ", "Undo failed: ") + e.message); }
@@ -638,7 +645,8 @@ function showUndo(g, idx, n) {
 }
 
 async function showGroups() {
-  G.list = await api("groups");
+  G.list = await tabApi("groups");
+  G.shown = true;
   G.i = 0;
   if (!G.start) G.start = G.list.length;
   resetKeep();
@@ -648,7 +656,7 @@ async function showGroups() {
 
 // ── 용량 ───────────────────────────────────
 async function showSize(kind = "all") {
-  const [s, items] = await Promise.all([api("summary"), api("size?kind=" + kind)]);
+  const [s, items] = await Promise.all([tabApi("summary"), tabApi("size?kind=" + kind)]);
   const years = Object.entries(s.by_year);
   const max = Math.max(1, ...years.map(([, v]) => v));
   const kinds = [["all", L("전체", "All")], ["photo", L("사진", "Photos")], ["movie", L("영상", "Videos")]];
@@ -665,7 +673,7 @@ async function showSize(kind = "all") {
 
 // ── 위치 ───────────────────────────────────
 async function showPlaces() {
-  const places = await api("places");
+  const places = await tabApi("places");
   view.innerHTML = `<div class="rows">${places.map((p, i) =>
     `<div class="row" data-i="${i}"><span class="grow">${esc(p.country || L("위치 정보 없음", "No location"))}${p.city ? " › " + esc(p.city) : ""}</span>` +
     `<span class="dim">${L(`${p.count.toLocaleString()}장`, plural(p.count, "photo"))}</span><span class="dim">${fmt(p.size)}</span></div>`).join("")}</div>
@@ -680,7 +688,7 @@ async function showPlaces() {
 
 // ── 여행 ───────────────────────────────────
 async function showTrips() {
-  const trips = await api("trips");
+  const trips = await tabApi("trips");
   if (!trips.length) { view.innerHTML = `<p class="empty">${L("감지된 여행이 없습니다 (⚙️에서 기준 조절)", "No trips found (adjust what counts as a trip in ⚙️)")}</p>`; return; }
   view.innerHTML = `<div class="cards">${trips.map((t, i) =>
     `<div class="card" data-i="${i}"><b>${esc(t.name || L("여행", "Trip"))}</b><span>${day(t.start)} ${L("~", "–")} ${day(t.end)} · ${L(`${t.count}장`, plural(t.count, "photo"))} · ${fmt(t.size)}</span></div>`).join("")}</div>
@@ -755,7 +763,7 @@ const A = { filter: "all", offset: 0, total: 0, sel: new Set(), sizes: {}, loadi
 async function showAll(filter = A.filter) {
   if (filter !== A.filter) A.sel.clear();
   Object.assign(A, { filter, offset: 0, total: 0, loading: false });
-  const f = await api("filters");
+  const f = await tabApi("filters");
   view.innerHTML = `
     <div class="bar chips">${FL.filter(([k]) => k === "all" || f[k].count).map(([k, l]) =>
       `<button data-f="${k}" class="${k === filter ? "on" : ""}">${l} ${f[k].count.toLocaleString()} · ${fmt(f[k].size)}</button>`).join("")}</div>
@@ -778,7 +786,7 @@ async function loadMore() {
   if (A.loading || (A.offset && A.offset >= A.total)) return;
   A.loading = true;
   try {
-    const r = await api(`all?filter=${A.filter}&offset=${A.offset}&limit=300`);
+    const r = await tabApi(`all?filter=${A.filter}&offset=${A.offset}&limit=300`);
     A.total = r.total; A.offset += r.items.length;
     const box = $("#allgrid");
     if (!box) return;
@@ -867,7 +875,7 @@ async function loadVideos() {
   if (V.loading || (V.offset && V.offset >= V.total)) return;
   V.loading = true;
   try {
-    const r = await api(`videos?offset=${V.offset}&limit=40`);
+    const r = await tabApi(`videos?offset=${V.offset}&limit=40`);
     V.total = r.total; V.offset += r.items.length;
     const box = $("#vlist");
     if (!box) return;
@@ -920,7 +928,7 @@ async function videoAction(a) {
 
 // ── 삭제 후보 ────────────────────────────────
 async function showCands() {
-  const c = await api("candidates");
+  const c = await tabApi("candidates");
   setCandidates(c);
   if (!c.count) { view.innerHTML = `<p class="empty">${L("삭제 후보가 없습니다", "No delete candidates")}</p>`; return; }
   view.innerHTML = `
@@ -940,9 +948,11 @@ const tabs = { groups: showGroups, all: () => showAll(), videos: showVideos, siz
 let current = "groups";
 async function openTab(tab) {
   current = tab;
+  const n = ++opened;
+  G.shown = false;
   document.querySelectorAll("nav button[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   view.innerHTML = `<p class="empty">${L("불러오는 중…", "Loading…")}</p>`;
-  try { await tabs[tab](); } catch (e) { showErr(e.message); }
+  try { await tabs[tab](); } catch (e) { if (n === opened) showErr(e.message); }
 }
 document.querySelectorAll("nav button[data-tab]").forEach(b => b.onclick = () => openTab(b.dataset.tab));
 
@@ -962,6 +972,7 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (e.repeat && (k === "Enter" || k === "KeyX")) return;  // 키 누르고 있기 → 연속 확정 방지
+  if (!G.shown) return;  // still loading: the keys would act on a group that isn't on screen
   const g = G.list[G.i];
   if (k === "ArrowLeft") { e.preventDefault(); setCursor(G.cur - 1); }
   else if (k === "ArrowRight") { e.preventDefault(); setCursor(G.cur + 1); }

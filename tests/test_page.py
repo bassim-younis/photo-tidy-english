@@ -55,3 +55,11 @@ def test_css_text_has_english():
     css = re.sub(r"/\*.*?\*/", "", STYLE, flags=re.S)
     for selector in re.findall(r"^\s*([^{\n]+?)\s*\{[^}]*content:\"[^\"]*[가-힣]", css, re.M):
         assert f"html[lang=en] {selector} {{" in css, selector
+
+
+def test_tabs_draw_only_while_open():
+    """A tab that loads with plain api() could draw over the next tab, and Enter would confirm a group nobody sees."""
+    bodies = re.findall(r"^async function ((?:show|load)[A-Z]\w*)\(.*?\{\n(.*?)^\}", SCRIPT, re.M | re.S)
+    assert {"showGroups", "showAll", "loadMore", "loadVideos", "showCands"} <= {name for name, _ in bodies}
+    for name, body in bodies:
+        assert not re.search(r"\bapi\(", body), name
