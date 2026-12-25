@@ -120,6 +120,13 @@ def uninstall(app: Path = APP, plist: Path = PLIST, run=subprocess.run) -> None:
     plist.unlink(missing_ok=True)
 
 
+def launcher_pid(app: Path = APP, run=subprocess.run) -> int | None:
+    """The launcher app, if it started this server. It would start the server again 30 seconds after it stops."""
+    parent = os.getppid()
+    command = run(["ps", "-o", "command=", "-p", str(parent)], capture_output=True, text=True).stdout or ""
+    return parent if command.startswith(str(app / "Contents/MacOS")) else None
+
+
 def _stop(app: Path, run) -> None:
     # 런처가 서버도 함께 끔. 새 서버가 포트를 못 잡으면 런처가 30초 뒤 다시 시도
     run(["pkill", "-TERM", "-f", str(app / "Contents/MacOS")], capture_output=True)

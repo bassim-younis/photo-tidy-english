@@ -1,3 +1,4 @@
+import os
 import plistlib
 
 from photo_tidy import autostart
@@ -23,3 +24,14 @@ def test_install_and_uninstall(tmp_path):
     autostart.uninstall(app=app, plist=plist, run=run)
     assert not plist.exists()
     assert calls[0][:2] == ["launchctl", "bootout"] and calls[1][0] == "pkill"  # 떠 있는 런처(→ 서버)도 종료
+
+
+def test_launcher_is_recognized_only_as_the_parent(tmp_path):
+    from subprocess import CompletedProcess
+    app = tmp_path / "photo-tidy server.app"
+
+    def ps(out):
+        return lambda cmd, **kw: CompletedProcess(cmd, 0, stdout=out)
+
+    assert autostart.launcher_pid(app, ps(f"{app}/Contents/MacOS/PhotoTidyServer --tailscale\n")) == os.getppid()
+    assert autostart.launcher_pid(app, ps("-zsh\n")) is None and autostart.launcher_pid(app, ps("")) is None

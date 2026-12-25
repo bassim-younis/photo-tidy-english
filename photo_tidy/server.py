@@ -6,6 +6,7 @@ import mimetypes
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import analyze, library
+from . import analyze, autostart, library
 from .lang import L, plural
 
 STATIC = Path(__file__).parent / "static"
@@ -76,9 +77,10 @@ class App:
     def __init__(self, photos, add_to_album, state_file: Path, *, settings_file: Path | None = None,
                  list_albums=lambda: {}, delete=None, prefetch=lambda uuids: None, forget=lambda uuids: None,
                  preview_dir: Path | None = None, videos=None, reload=None, remove_from_album=None,
-                 stats_file: Path | None = None, same_picture=lambda a, b: True):
+                 stats_file: Path | None = None, same_picture=lambda a, b: True, stop=None):
         self.lock = threading.RLock()
         self.remove_from_album, self.same_picture = remove_from_album, same_picture
+        self.stop = stop  # () → the server starts again at the next login
         self.stats_file = stats_file  # 지금까지 이 앱으로 지운 장수·용량 (공간 확보 안내용)
         self.stats = library.read_json(stats_file, {}) if stats_file else {}
         self.last_marks: dict[tuple[str, str], list[str]] = {}  # 묶음 id → 후보로 보낸 사진 (이번 실행 동안 되돌리기용)
@@ -244,6 +246,23 @@ class App:
             self.photos = photos
             self.recompute()
         return {"count": len(photos)}
+
+    def quit(self) -> dict:
+        """Refuses while photos are on their way to the album or being deleted, so progress and stats match the album."""
+        if self.stop is None:
+            raise RuntimeError(L("종료 기능 없음", "Quitting is not available"))
+        busy = RuntimeError(L("아직 작업 중 (Mac에 삭제 확인 창이 떠 있을 수도 있음) — 끝난 뒤 다시 누르세요",
+                              "Still working (macOS may be waiting for you to confirm a deletion). Try again when it's done"))
+        if not self.lock.acquire(timeout=2):
+            raise busy
+        try:
+            if self.adding:
+                raise busy
+            autostart = self.stop()
+        except BaseException:
+            self.lock.release()
+            raise
+        return {"ok": True, "autostart": autostart}  # keeps the lock, so no change starts before the server is gone
 
     def candidates(self) -> tuple[list[str], list[str]]:
         """(names of the albums holding candidates, their photos)."""
@@ -485,7 +504,8 @@ def make_handler(app: App, allowed_hosts: set[str] | None = None, allowed_nets=N
             if not self._host_ok():
                 return
             if self.path not in ("/api/mark", "/api/settings", "/api/delete", "/api/prefetch",
-                                 "/api/candidate", "/api/video", "/api/reload", "/api/uncandidate", "/api/unmark"):
+                                 "/api/candidate", "/api/video", "/api/reload", "/api/uncandidate", "/api/unmark",
+                                 "/api/quit"):
                 return self._json(404, {"error": "not found"})
             # 다른 사이트의 text/plain 폼 POST 차단 (application/json은 CORS preflight 필요)
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -515,6 +535,8 @@ def make_handler(app: App, allowed_hosts: set[str] | None = None, allowed_nets=N
             try:
                 if self.path == "/api/settings":
                     return self._json(200, app.set_params(body))
+                if self.path == "/api/quit":
+                    return self._json(200, app.quit())
                 if self.path == "/api/delete":
                     return self._json(200, app.delete_candidates())
                 if self.path == "/api/prefetch":
@@ -612,7 +634,6 @@ def main(argv=None):
                     f"Changed {plural(n, 'photo date')} — original dates saved in {backup}  Undo: photo-tidy --undo-dates"))
         return
     if a.install_autostart or a.uninstall_autostart:
-        from . import autostart
         if a.uninstall_autostart:
             autostart.uninstall()
             print(L("자동 실행을 해제했습니다.", "Autostart is off."))
@@ -678,6 +699,13 @@ def main(argv=None):
                 f"Warning: could not build the photo helper → no high-res previews or deleting ({e})"))
     # 멀티스레드: 영상 전송·새로고침 중에도 썸네일이 막히지 않게. 상태 변경은 App.lock으로 직렬화
     srv.RequestHandlerClass = make_handler(app, allowed, nets)
+    launcher = autostart.launcher_pid()
+
+    def stop() -> bool:
+        threading.Timer(0.5, srv.shutdown).start()  # after the page got its answer
+        return launcher is not None
+
+    app.stop = stop
     srv.daemon_threads = True
     print(L(f"사진 {len(photos)}장, 묶음 {len(app.groups)}개, 여행 {len(app.trips)}개",
             f"{plural(len(photos), 'photo')}, {plural(len(app.groups), 'group')}, {plural(len(app.trips), 'trip')}")
@@ -693,5 +721,9 @@ def main(argv=None):
         webbrowser.open(f"http://localhost:{a.port}" if a.tailscale else url)
     try:
         srv.serve_forever()
+        print(L("종료함", "Stopped"), flush=True)
     except KeyboardInterrupt:
-        pass
+        launcher = None
+    previews.stop()
+    if launcher:  # or it would start the server again. Comes last: the launcher also terminates this process
+        os.kill(launcher, signal.SIGTERM)

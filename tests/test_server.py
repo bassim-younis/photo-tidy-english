@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -608,3 +609,68 @@ def test_copies_inside_one_similar_group_are_not_listed_again(tmp_path):
     ps = [Photo(uuid=f"u{i}", date=T0 + timedelta(minutes=i), size=1, hash=7) for i in range(3)]
     app = App(ps, lambda u: None, tmp_path / "s.json")
     assert len(app.groups) == 1 and dup_ids(app) == []
+
+
+def test_quit_stops_the_server_after_answering(tmp_path):
+    app = App(series(), lambda u: None, tmp_path / "s.json")
+    base, srv = serve(app)
+    assert post(base + "/api/quit", {})[0] == 500  # not wired up
+    stopped = threading.Event()
+    app.stop = lambda: stopped.set() or False
+    assert post(base + "/api/quit", {}, ctype="text/plain")[0] == 415 and not stopped.is_set()  # CSRF
+    assert post(base + "/api/quit", {}) == (200, {"ok": True, "autostart": False}) and stopped.is_set()
+    srv.shutdown()
+
+
+def test_quit_waits_for_the_album(tmp_path):
+    """Stopping halfway would leave photos in the album without the progress being saved."""
+    adding, go = threading.Event(), threading.Event()
+
+    def slow(uuids):
+        adding.set()
+        go.wait(10)
+
+    stops = []
+    app = App(series(), slow, tmp_path / "s.json", stop=lambda: stops.append(1) or False)
+    for work in (lambda: app.mark("u0", ["u1"]), lambda: app.add_candidates(["u2"])):
+        adding.clear(), go.clear()
+        t = threading.Thread(target=work)
+        t.start()
+        adding.wait(10)
+        with pytest.raises(RuntimeError):
+            app.quit()
+        go.set()
+        t.join()
+    assert stops == [] and app.quit()["ok"] and stops == [1]
+    # another device confirms while the server is on its way out
+    late = threading.Thread(target=lambda: app.mark("u3", ["u3"]), daemon=True)
+    adding.clear()
+    late.start()
+    assert not adding.wait(0.3)
+
+
+@pytest.mark.parametrize("launcher", [None, 4321])
+def test_main_quits_with_its_helpers(launcher, tmp_path, monkeypatch):
+    import socket
+    from photo_tidy import autostart, server
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    qfile, kills = tmp_path / "preview-queue.txt", []
+    qfile.write_text("u1")
+    queue = library.PreviewQueue(launch=lambda: None, qfile=qfile)
+    for name, value in {"CACHE_DIR": tmp_path, "VIDEO_DIR": tmp_path / "v", "PREVIEW_DIR": tmp_path / "p",
+                        "load": lambda path: series(), "add_hashes": lambda ps: None, "_helper": lambda: None,
+                        "PreviewQueue": lambda: queue}.items():
+        monkeypatch.setattr(library, name, value)
+    monkeypatch.setattr(autostart, "launcher_pid", lambda: launcher)
+    monkeypatch.setattr(server.os, "kill", lambda pid, sig: kills.append((pid, qfile.exists())))
+    t = threading.Thread(target=server.main, args=(["--no-open", "--port", str(port)],))
+    t.start()
+    for _ in range(100):
+        if server.already_running(port):
+            break
+        time.sleep(0.05)
+    assert post(f"http://127.0.0.1:{port}/api/quit", {}) == (200, {"ok": True, "autostart": launcher is not None})
+    t.join(10)
+    assert not t.is_alive() and not qfile.exists() and kills == ([(launcher, False)] if launcher else [])

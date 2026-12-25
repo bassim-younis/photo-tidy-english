@@ -554,6 +554,12 @@ class PreviewQueue:
         with self.lock:
             self._write([u for u in self.q if u not in drop])
 
+    def stop(self) -> None:
+        """The helper finishes its current photos and exits by itself once the queue file is gone."""
+        with self.lock:
+            self.q = []
+            self.qfile.unlink(missing_ok=True)
+
     @staticmethod
     def _have(u: str) -> bool:
         return (PREVIEW_DIR / f"{u}.jpg").exists()
